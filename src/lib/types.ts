@@ -31,6 +31,7 @@ export interface Listing {
   seller_completed_at: string | null
   buyer_confirmed_at: string | null
   reported: boolean
+  hidden: boolean // 판매자가 숨긴 글. 홈 목록에만 안 나온다
   created_at: string
 }
 

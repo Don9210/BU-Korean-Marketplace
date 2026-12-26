@@ -43,6 +43,8 @@
 
 8. **가격 제안 표시(네고)** — 글 등록·수정에서 "가격 제안 받아요"를 체크하면 목록에 "제안 가능", 상세에 "가격 제안 가능"이 보인다. 표시만 하는 기능이고, 실제 제안은 댓글로 한다(제안 금액 입력 칸은 없다). 무료 나눔에는 체크가 없다. (2026-12-26 추가)
 
+9. **숨기기** — 판매자가 상세 화면에서 "목록에서 숨기기"를 누르면 글이 홈 목록에서만 빠진다. 글·댓글·관심·거래 기록은 그대로이고, 주소를 아는 사람과 댓글 단 사람은 계속 열 수 있다(접근 규칙으로 막지 않는다). 내 활동의 내 판매 글에는 "숨김"으로 보이고, 같은 버튼으로 다시 보이게 한다. (2026-12-26 추가)
+
 ## 만들지 않는 기능 — 제안도 하지 마라
 
 실시간 채팅, 푸시 알림, 학교 선택, 결제·에스크로, 배송, 지도, 학생증 스캔, 관리자 승인, 독촉 알림, PC 전용 레이아웃.
@@ -62,7 +64,7 @@ profiles  (id uuid PK → auth.users, email, nickname unique, rating_avg numeric
            rating_count int default 0, completed_count int default 0, created_at)
 listings  (id uuid PK, seller_id → profiles, title, price int, negotiable bool default false, category, place, description,
            image_urls text[], status default 'available', buyer_id → profiles null,
-           seller_completed_at null, buyer_confirmed_at null, reported bool default false, created_at)
+           seller_completed_at null, buyer_confirmed_at null, reported bool default false, hidden bool default false, created_at)
 comments  (id uuid PK, listing_id → listings, author_id → profiles, parent_id → comments null,
            body, created_at)
 ratings   (id uuid PK, listing_id → listings, rater_id → profiles, ratee_id → profiles,

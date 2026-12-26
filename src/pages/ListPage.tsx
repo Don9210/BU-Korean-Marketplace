@@ -51,7 +51,8 @@ async function loadListings(category: Category | null, keyword: string, sort: So
 
   const { data, error } = await query
   if (error) throw error
-  const rows = data as Listing[]
+  // 판매자가 숨긴 글은 홈 목록에 내보내지 않는다. (DB 에 숨기기 칸이 아직 없으면 전부 보인다)
+  const rows = (data as Listing[]).filter((listing) => !listing.hidden)
   // DB 정렬로는 "거래완료만 맨 아래"를 할 수 없어서(상태가 알파벳 순서로 정렬됨) 여기서 나눈다.
   // 나눠도 각 묶음 안의 순서(최신순 / 가격순 / 평점순)는 그대로 유지된다.
   return [

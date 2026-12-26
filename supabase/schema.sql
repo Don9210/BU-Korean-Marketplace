@@ -57,6 +57,7 @@ create table if not exists public.listings (
   seller_completed_at timestamptz,             -- 판매자가 "거래완료"를 누른 시각
   buyer_confirmed_at  timestamptz,             -- 구매자가 확인한 시각
   reported            boolean not null default false,
+  hidden              boolean not null default false,  -- 판매자가 숨긴 글. 홈 목록에만 안 나온다 (주소로는 열린다)
   created_at          timestamptz not null default now(),
   constraint listings_title_length  check (char_length(btrim(title)) between 1 and 60),
   constraint listings_price_range   check (price >= 0),
@@ -94,6 +95,9 @@ alter table public.listings add column if not exists negotiable boolean not null
 alter table public.listings drop constraint if exists listings_negotiable;
 alter table public.listings add constraint listings_negotiable
   check (not negotiable or price > 0);
+
+--   2026-12-26: 숨기기(hidden) 추가. 글을 지우지 않고 홈 목록에서만 내린다. 예전 글은 모두 보이는 상태
+alter table public.listings add column if not exists hidden boolean not null default false;
 
 -- 1-3. comments: 비밀댓글 (parent_id 가 비어 있으면 댓글, 있으면 그 댓글의 답글)
 create table if not exists public.comments (
@@ -420,7 +424,7 @@ grant select (id, nickname, rating_avg, rating_count, completed_count, created_a
 grant update (nickname)      on public.profiles to authenticated;
 
 grant select, insert, delete on public.listings to authenticated;
-grant update (title, price, price_krw, negotiable, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at)
+grant update (title, price, price_krw, negotiable, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at, hidden)
   on public.listings to authenticated;
 
 grant select, insert, delete on public.comments to authenticated;

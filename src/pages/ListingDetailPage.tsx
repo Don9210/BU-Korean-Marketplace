@@ -7,6 +7,7 @@ import RatingSummary from '../components/RatingSummary'
 import SecretComments from '../components/SecretComments'
 import { useAuth } from '../lib/auth-context'
 import { STATUS_LABELS, formatKrw, formatPrice, placeLabel, type ListingStatus } from '../lib/constants'
+import { setListingHidden } from '../lib/listings'
 import { supabase } from '../lib/supabase'
 import type { Listing, Profile } from '../lib/types'
 
@@ -115,6 +116,11 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
 
         <div className="min-w-0">
           <section className="p-4 md:pt-0">
+            {Boolean(listing.hidden) && (
+              <p role="status" className="mb-3 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700">
+                {isSeller ? '숨긴 글이에요. 홈 목록에 보이지 않아요.' : '판매자가 숨긴 글이에요.'}
+              </p>
+            )}
             <div className="flex items-center gap-2">
               <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${STATUS_BADGE[listing.status]}`}>
                 {STATUS_LABELS[listing.status]}
@@ -153,6 +159,7 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
                 글 수정·삭제
               </Link>
             )}
+            {isSeller && <HideToggle listing={listing} userId={userId} onChanged={setListing} />}
           </section>
 
           <SellerCard seller={seller} isMe={isSeller} />
@@ -164,6 +171,41 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
         </div>
       </div>
     </article>
+  )
+}
+
+/** 판매자용: 글을 지우지 않고 홈 목록에서만 내리거나 다시 올린다. */
+function HideToggle({ listing, userId, onChanged }: { listing: Listing; userId: string; onChanged: (listing: Listing) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const hidden = Boolean(listing.hidden)
+
+  async function toggle() {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      onChanged(await setListingHidden(listing, userId, !hidden))
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '다시 시도해 주세요.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => void toggle()}
+        disabled={busy}
+        className="block min-h-11 w-full rounded-lg border border-gray-300 px-4 py-3 text-center text-base font-semibold text-gray-800 active:bg-gray-100 disabled:opacity-60"
+      >
+        {busy ? '바꾸는 중…' : hidden ? '숨기기 해제 (목록에 다시 보이기)' : '목록에서 숨기기'}
+      </button>
+      {!hidden && <p className="mt-1 text-xs text-gray-500">글을 지우지 않고 홈 목록에서만 내려요. 댓글과 거래 기록은 그대로 남아요.</p>}
+      {error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
+    </div>
   )
 }
 

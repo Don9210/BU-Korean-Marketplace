@@ -140,3 +140,11 @@ export async function deleteListing(listing: Listing, userId: string) {
   await removeListingImages(listing.image_urls.map((url) => ownedImagePath(url, userId))
     .filter((path): path is string => Boolean(path)))
 }
+
+/** 판매자: 글을 홈 목록에서 숨기거나(hidden = true) 다시 보이게 한다. 글·댓글·관심은 그대로 남는다. */
+export async function setListingHidden(listing: Listing, userId: string, hidden: boolean): Promise<Listing> {
+  const { data, error } = await supabase.from('listings').update({ hidden })
+    .eq('id', listing.id).eq('seller_id', userId).select('*').maybeSingle()
+  if (error || !data) throw new Error(hidden ? '글을 숨기지 못했어요. 다시 시도해 주세요.' : '숨기기를 풀지 못했어요. 다시 시도해 주세요.')
+  return data as Listing
+}
