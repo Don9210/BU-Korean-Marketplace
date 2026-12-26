@@ -32,6 +32,7 @@ export interface Listing {
   buyer_confirmed_at: string | null
   reported: boolean // 신고가 3건 쌓여 내려간 글. 판매자와 구매자만 볼 수 있다
   hidden: boolean // 판매자가 숨긴 글. 홈 목록에만 안 나온다
+  published_at: string // 공개 시각. 미래면 예약 글(그때까지 판매자만 본다). 끌어올리면 지금으로 바뀐다
   created_at: string
 }
 
@@ -41,6 +42,7 @@ export interface Comment {
   author_id: string
   parent_id: string | null // null 이면 댓글, 값이 있으면 그 댓글의 답글
   body: string
+  is_secret: boolean // true = 비밀댓글, false = 공개 댓글. 답글은 원 댓글을 따라간다
   created_at: string
 }
 

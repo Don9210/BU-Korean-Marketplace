@@ -35,7 +35,7 @@
 1. **bu.edu 이메일 인증** — 이메일 입력 → 6자리 코드 → 닉네임 설정
 2. **물건 등록·수정·삭제** — 사진 1~5장(업로드 전 브라우저 압축), 제목, 가격(달러) + 선택으로 원화 가격, 카테고리, 거래 장소, 설명. 내 글만 수정·삭제
 3. **목록 & 검색/필터** — 최신순, 카테고리 필터, 키워드 검색(ilike), 가격 낮은 순 정렬. 거래완료 글은 회색 + 맨 아래
-4. **상세 페이지 + 비밀댓글** — 판매자 닉네임·인증 뱃지·거래 완료 횟수·평점 표시. 댓글은 전부 비밀댓글(글쓴이와 그 댓글 작성자만 열람). 1단계 답글만(답글의 답글은 없음). 단, 한 댓글 아래에 글쓴이와 그 댓글 작성자가 답글을 여러 번 주고받을 수 있다 — 시간·장소 조율은 전부 이 댓글 안에서 한다(카톡 ID 등 외부 연락처를 요구하지 않는다). 댓글 입력란 안내 문구: "댓글은 판매자와 나만 볼 수 있어요". 새 댓글이 달리면 글쓴이에게, 답글이 달리면 **답글을 쓴 사람의 상대방**에게(글쓴이가 쓰면 원 댓글 작성자에게, 원 댓글 작성자가 쓰면 글쓴이에게) **이메일 알림**. 상세 화면을 열어 둔 동안에는 10초마다 새 댓글을 자동으로 다시 가져온다(실시간 채팅이 아니라 단순 새로고침. Supabase Realtime 은 쓰지 않는다)
+4. **상세 페이지 + 비밀댓글** — 판매자 닉네임·인증 뱃지·거래 완료 횟수·평점 표시. 댓글은 비밀댓글(글쓴이와 그 댓글 작성자만 열람)과 공개 댓글(로그인한 모두 열람) 두 가지이고, 새 댓글을 쓸 때 고른다. 처음 골라져 있는 쪽은 비밀이다. 답글은 원 댓글을 따라가고, 한번 올린 댓글은 공개/비밀을 바꿀 수 없다. 공개 댓글에도 답글은 글쓴이와 그 댓글 작성자만 단다. 한 사람의 비밀 대화는 글마다 하나이고(있으면 새 댓글은 공개로만), 공개 댓글은 여러 개 쓸 수 있다. (공개 댓글은 2026-12-26 어드바이저 피드백으로 추가) 1단계 답글만(답글의 답글은 없음). 단, 한 댓글 아래에 글쓴이와 그 댓글 작성자가 답글을 여러 번 주고받을 수 있다 — 시간·장소 조율은 전부 이 댓글 안에서 한다(카톡 ID 등 외부 연락처를 요구하지 않는다). 비밀댓글 입력란 안내 문구: "댓글은 판매자와 나만 볼 수 있어요". 공개 댓글 입력란에는 모든 사람이 볼 수 있다고 알린다. 새 댓글이 달리면 글쓴이에게, 답글이 달리면 **답글을 쓴 사람의 상대방**에게(글쓴이가 쓰면 원 댓글 작성자에게, 원 댓글 작성자가 쓰면 글쓴이에게) **이메일 알림**. 상세 화면을 열어 둔 동안에는 10초마다 새 댓글을 자동으로 다시 가져온다(실시간 채팅이 아니라 단순 새로고침. Supabase Realtime 은 쓰지 않는다)
 5. **거래 상태 & 완료 확인** — 판매자가 판매중/예약중/거래완료 변경. 완료 시 댓글 단 사람 중 구매자 선택 → 구매자가 확인 → 양쪽 `completed_count` +1 (DB trigger)
 6. **평점/리뷰** — 양쪽 확인이 끝난 거래에서 상대를 1~5점 평가(거래당 1회). 프로필에 평균 평점 표시. 평점이 없으면 "아직 평가 없음"
 
@@ -52,6 +52,10 @@
 
 11. **평가 유도** — 평가는 여전히 선택이고 막지 않는다. 대신 눈에 띄게 한다: (1) 상세 화면에서 거래가 확정되면 그 자리에 별점 칸이 뜬다("나중에"로 접을 수 있음, 판매자에게도 보임). (2) 내 활동에서 거래를 확인하면 평가할 거래로 내려간다. (3) 평가할 거래가 남아 있으면 내 활동 맨 위에 "평가를 기다리는 거래가 N건 있어요"가 계속 보인다. (4) 메뉴 "내 활동"에 확인할 거래 + 평가할 거래 개수가 빨간 숫자로 붙는다. 독촉 알림(메일·푸시)은 없다. (2026-12-26 추가)
 12. **금지 품목·안전 안내** — 글 등록·수정 화면 위에 "올릴 수 없는 물건(술, 약, 가품)"과 "먼저 돈을 보내 달라는 요청 주의" 문구. 문구만 있고 자동으로 막지는 않는다. (2026-12-26 추가)
+
+13. **예약 게시 · 끌어올리기** — 둘 다 `listings.published_at`(공개 시각) 하나로 한다. 홈 목록의 최신순은 이 시각 기준이다. (2026-12-26 추가)
+    - 예약 게시: 글을 등록할 때 "지금 올리기 / 예약하기"를 고른다. 예약한 시각까지는 판매자만 볼 수 있고(DB 접근 규칙), 시각이 되면 저절로 목록에 나온다. 그 전에는 수정 화면에서 시각을 바꾸거나 지금 공개할 수 있다. 60일 뒤까지. 시각은 쓰는 사람 기기 시간 기준.
+    - 끌어올리기: 판매자가 상세 화면에서 누르면 공개 시각이 지금으로 바뀌어 목록 맨 위로 간다. **3일에 한 번, 판매중인 글만, 횟수 제한 없음.** 검사와 시각은 DB trigger 가 한다. 끌어올린 횟수는 세지 않고 보여 주지도 않는다.
 
 ## 만들지 않는 기능 — 제안도 하지 마라
 
@@ -72,9 +76,9 @@ profiles  (id uuid PK → auth.users, email, nickname unique, rating_avg numeric
            rating_count int default 0, completed_count int default 0, created_at)
 listings  (id uuid PK, seller_id → profiles, title, price int, negotiable bool default false, category, place, description,
            image_urls text[], status default 'available', buyer_id → profiles null,
-           seller_completed_at null, buyer_confirmed_at null, reported bool default false, hidden bool default false, created_at)
+           seller_completed_at null, buyer_confirmed_at null, reported bool default false, hidden bool default false, published_at default now(), created_at)
 comments  (id uuid PK, listing_id → listings, author_id → profiles, parent_id → comments null,
-           body, created_at)
+           body, is_secret bool default true, created_at)
 ratings   (id uuid PK, listing_id → listings, rater_id → profiles, ratee_id → profiles,
            score int 1~5, created_at, unique(listing_id, rater_id))
 favorites (user_id → profiles, listing_id → listings, created_at, PK(user_id, listing_id))
@@ -84,11 +88,11 @@ reports   (id uuid PK, listing_id → listings, reporter_id → profiles, commen
 
 RLS(접근 규칙)는 반드시 DB에 넣는다:
 - 로그인 사용자만 `listings`, `profiles` 읽기. 비로그인은 아무것도 못 본다.
-- `comments` 읽기는 그 글의 `seller_id` 본인, `author_id` 본인, 또는 답글인 경우 원 댓글(`parent_id`)의 작성자 본인만(구매자가 판매자의 답글을 볼 수 있어야 한다). 삽입은 본인 `author_id`로만. 답글 삽입은 그 글의 `seller_id` 또는 원 댓글 작성자만. 수정·삭제는 작성자만.
+- `comments` 읽기는 공개 댓글(`is_secret = false`)이면 로그인 사용자 누구나. 비밀댓글은 그 글의 `seller_id` 본인, `author_id` 본인, 또는 답글인 경우 원 댓글(`parent_id`)의 작성자 본인만(구매자가 판매자의 답글을 볼 수 있어야 한다). 삽입은 본인 `author_id`로만. 답글 삽입은 그 글의 `seller_id` 또는 원 댓글 작성자만. 수정·삭제는 작성자만.
 - `listings` 수정·삭제는 `seller_id` 본인만. `buyer_confirmed_at`만 `buyer_id` 본인이 쓸 수 있다.
 - `ratings` 삽입은 `buyer_confirmed_at`이 있는 글에서, rater가 그 글의 seller 또는 buyer일 때만.
 - `reports` 읽기는 본인 `reporter_id` 것만, 삽입은 본인 이름으로 남의 글 또는 내가 볼 수 있는 남의 댓글에만. 수정·삭제 없음.
-- `listings` 중 `reported` 가 켜진 글은 `seller_id`, `buyer_id` 본인만 읽는다.
+- `listings` 중 `reported` 가 켜진 글과 `published_at` 이 아직 미래인 예약 글은 `seller_id`, `buyer_id` 본인만 읽는다.
 - `favorites` 읽기·삽입·삭제는 본인 `user_id` 것만. 내 글에는 삽입할 수 없다.
 - `profiles` 수정은 본인만. `completed_count`, `rating_avg`, `rating_count`는 trigger가 갱신한다. 화면 코드에서 직접 올리지 마라.
 - `auth.users` 생성 시 이메일이 `@bu.edu`로 끝나지 않으면 거부.

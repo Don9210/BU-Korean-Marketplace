@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
-  COMMENT_MAX_LENGTH, addComment, lastActivity, loadThreads, type CommentThread,
+  COMMENT_MAX_LENGTH, addComment, isPublic, lastActivity, loadThreads, type CommentThread,
 } from '../lib/comments'
 import type { Person } from '../lib/deals'
 import { loadReportedCommentIds } from '../lib/reports'
@@ -23,9 +23,11 @@ function formatTime(iso: string) {
 }
 
 /**
- * 기능 4 · 비밀댓글. 상세 화면 아래에 붙는다.
- * - 판매자: 구매 희망자별 대화가 모두 보이고, 각 대화에 답글을 단다. (자기 글에 새 댓글은 쓰지 않는다)
- * - 그 밖의 사람: 내 대화만 보인다. 대화가 없으면 새 댓글을, 있으면 그 대화에 답글을 단다.
+ * 기능 4 · 댓글(비밀댓글 + 공개 댓글). 상세 화면 아래에 붙는다.
+ * - 비밀댓글: 판매자와 댓글 쓴 사람만 본다. 한 사람당 비밀 대화는 하나이고, 그 안에서 답글로 이어 간다.
+ * - 공개 댓글: 로그인한 모두가 본다. 답글은 판매자와 그 댓글을 쓴 사람만 단다. 여러 개 쓸 수 있다.
+ * - 판매자: 모든 대화가 보이고 각 대화에 답글을 단다. (자기 글에 새 댓글은 쓰지 않는다)
+ * - 새 댓글을 쓸 때 비밀/공개를 고른다. 처음 골라져 있는 쪽은 비밀이다. 답글은 원 댓글을 따라간다.
  * 볼 수 있는 댓글은 DB 접근 규칙(RLS)이 걸러서 보내 준다.
  * 화면을 열어 둔 동안 10초마다 새 댓글을 자동으로 확인한다. ("새 댓글 확인"을 누르면 바로 확인)
  */
@@ -119,11 +121,13 @@ export default function SecretComments({ listing, userId }: Props) {
   }
 
   const nameOf = (id: string) => people.get(id)?.nickname || '알 수 없음'
+  /** 내 비밀 대화가 이미 있는지. 있으면 새 비밀댓글 대신 그 대화에서 답글로 이어 간다. */
+  const hasSecretThread = (threads ?? []).some((thread) => !isPublic(thread.root) && thread.root.author_id === userId)
 
   return (
     <section aria-labelledby="comments-title" className="border-t border-gray-200 p-4">
       <div className="flex items-center justify-between">
-        <h2 id="comments-title" className="text-lg text-gray-900">비밀댓글</h2>
+        <h2 id="comments-title" className="text-lg text-gray-900">댓글</h2>
         <button
           type="button"
           onClick={refresh}
@@ -134,7 +138,7 @@ export default function SecretComments({ listing, userId }: Props) {
         </button>
       </div>
       <p className="mt-1 text-xs text-gray-500">
-        🔒 판매자와 댓글을 쓴 사람만 볼 수 있어요. 시간·장소 약속도 여기서 정해요.
+        🔒 비밀댓글은 판매자와 댓글을 쓴 사람만 볼 수 있어요. 시간·장소 약속은 비밀댓글로 정해요. 공개 댓글은 모든 사람이 볼 수 있어요.
       </p>
 
       {threads === null ? (
@@ -156,11 +160,22 @@ export default function SecretComments({ listing, userId }: Props) {
             </p>
           )}
 
-          {threads.map((thread) => (
+          {threads.map((thread) => {
+            const open = isPublic(thread.root)
+            const rootMine = thread.root.author_id === userId
+            const rootName = nameOf(thread.root.author_id)
+            // 답글은 판매자와 그 댓글을 쓴 사람만 단다. (공개 댓글이어도 다른 사람은 읽기만 한다)
+            const canReply = isSeller || rootMine
+            return (
             <article key={thread.root.id} className="mt-4 rounded-xl border border-gray-200 p-3">
-              {isSeller && (
-                <h3 className="mb-2 text-[15px] text-gray-900">{nameOf(thread.root.author_id)} 님과의 대화</h3>
-              )}
+              <h3 className="mb-2 flex flex-wrap items-center gap-2 text-[15px] text-gray-900">
+                <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${open ? 'bg-blue-50 text-blue-700' : 'bg-gray-100 text-gray-700'}`}>
+                  {open ? '공개' : '🔒 비밀'}
+                </span>
+                {open
+                  ? (rootMine ? '내 공개 댓글' : `${rootName} 님의 공개 댓글`)
+                  : (isSeller ? `${rootName} 님과의 대화` : '판매자와의 대화')}
+              </h3>
               <ol className="space-y-3">
                 {[thread.root, ...thread.replies].map((comment) => {
                   const mine = comment.author_id === userId
@@ -199,32 +214,28 @@ export default function SecretComments({ listing, userId }: Props) {
                   )
                 })}
               </ol>
-              <CommentForm
-                listingId={listing.id}
-                userId={userId}
-                parentId={thread.root.id}
-                label={isSeller ? `${nameOf(thread.root.author_id)} 님에게 답글` : '판매자에게 답글'}
-                placeholder={isSeller ? `${nameOf(thread.root.author_id)} 님에게 답글 쓰기` : '판매자에게 답글 쓰기'}
-                onSent={handleSent}
-              />
-            </article>
-          ))}
-
-          {/* 판매자가 아니고 아직 대화가 없을 때만 새 댓글을 쓴다. 대화가 있으면 그 안에서 이어 간다. */}
-          {!isSeller && threads.length === 0 && (
-            listing.status === 'completed' ? (
-              <p className="mt-4 text-sm text-gray-600">거래가 끝난 글이라 새 댓글을 달 수 없어요.</p>
-            ) : (
-              <div className="mt-4">
+              {canReply && (
                 <CommentForm
                   listingId={listing.id}
                   userId={userId}
-                  parentId={null}
-                  label="판매자에게 댓글"
-                  placeholder="댓글은 판매자와 나만 볼 수 있어요"
+                  parentId={thread.root.id}
+                  label={isSeller ? `${rootName} 님에게 답글` : '판매자에게 답글'}
+                  placeholder={open
+                    ? '답글 쓰기 (모든 사람이 볼 수 있어요)'
+                    : isSeller ? `${rootName} 님에게 답글 쓰기` : '판매자에게 답글 쓰기'}
                   onSent={handleSent}
                 />
-              </div>
+              )}
+            </article>
+            )
+          })}
+
+          {/* 판매자가 아닌 사람은 새 댓글을 쓴다. 비밀 대화가 이미 있으면 새 댓글은 공개로만 쓰고, 비밀 이야기는 그 대화에서 이어 간다. */}
+          {!isSeller && (
+            listing.status === 'completed' ? (
+              threads.length === 0 && <p className="mt-4 text-sm text-gray-600">거래가 끝난 글이라 새 댓글을 달 수 없어요.</p>
+            ) : (
+              <NewCommentForm listingId={listing.id} userId={userId} publicOnly={hasSecretThread} onSent={handleSent} />
             )
           )}
         </>
@@ -233,11 +244,56 @@ export default function SecretComments({ listing, userId }: Props) {
   )
 }
 
+/** 새 댓글 쓰기: 비밀/공개를 고르고 쓴다. 처음 골라져 있는 쪽은 비밀이다. */
+function NewCommentForm({ listingId, userId, publicOnly, onSent }: {
+  listingId: string
+  userId: string
+  /** 내 비밀 대화가 이미 있으면 새 댓글은 공개로만 쓴다 */
+  publicOnly: boolean
+  onSent: (comment: Comment) => void
+}) {
+  const name = useId()
+  const [choice, setChoice] = useState<'secret' | 'public'>('secret')
+  const secret = !publicOnly && choice === 'secret'
+
+  return (
+    <div className="mt-4 rounded-xl bg-gray-50 p-3">
+      <p className="text-sm font-semibold text-gray-900">새 댓글 쓰기</p>
+      {publicOnly ? (
+        <p className="mt-1 text-xs text-gray-600">공개 댓글로 올라가요. 비밀 이야기는 위의 “판매자와의 대화”에서 답글로 이어 가세요.</p>
+      ) : (
+        <div className="mt-1 flex gap-4" role="radiogroup" aria-label="댓글 공개 범위">
+          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-800">
+            <input type="radio" name={name} checked={choice === 'secret'} onChange={() => setChoice('secret')} className="h-4 w-4 accent-brand" />
+            🔒 비밀
+          </label>
+          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-800">
+            <input type="radio" name={name} checked={choice === 'public'} onChange={() => setChoice('public')} className="h-4 w-4 accent-brand" />
+            공개
+          </label>
+        </div>
+      )}
+      <CommentForm
+        listingId={listingId}
+        userId={userId}
+        parentId={null}
+        secret={secret}
+        label={secret ? '판매자에게 비밀댓글' : '공개 댓글'}
+        placeholder={secret ? '댓글은 판매자와 나만 볼 수 있어요' : '모든 사람이 볼 수 있어요. 연락처나 약속은 비밀댓글로 남겨 주세요'}
+        onSent={onSent}
+      />
+      {!secret && <p className="mt-1 text-xs text-gray-600">공개 댓글은 올린 뒤 비밀로 바꿀 수 없어요.</p>}
+    </div>
+  )
+}
+
 interface FormProps {
   listingId: string
   userId: string
   /** null = 새 댓글, 값이 있으면 그 원 댓글에 다는 답글 */
   parentId: string | null
+  /** 새 댓글일 때만 쓴다. false 면 공개 댓글. 답글은 원 댓글을 따라간다 */
+  secret?: boolean
   /** 화면 낭독기용 이름 */
   label: string
   placeholder: string
@@ -245,7 +301,7 @@ interface FormProps {
 }
 
 /** 댓글·답글 입력칸 하나 */
-function CommentForm({ listingId, userId, parentId, label, placeholder, onSent }: FormProps) {
+function CommentForm({ listingId, userId, parentId, secret = true, label, placeholder, onSent }: FormProps) {
   const inputId = useId()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -257,7 +313,7 @@ function CommentForm({ listingId, userId, parentId, label, placeholder, onSent }
     setBusy(true)
     setError('')
     try {
-      const saved = await addComment(listingId, userId, text, parentId)
+      const saved = await addComment(listingId, userId, text, parentId, secret)
       setText('')
       onSent(saved)
     } catch (caught) {

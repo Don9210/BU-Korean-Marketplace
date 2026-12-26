@@ -4,7 +4,10 @@ import Button from '../components/Button'
 import { useAuth } from '../lib/auth-context'
 import { CATEGORIES, PLACES, MAX_IMAGES, PLACE_DETAIL_MAX, type Category, type Place } from '../lib/constants'
 import { compressListingImage } from '../lib/listing-images'
-import { deleteListing, loadOwnedListing, saveListing, validateListing, type ListingDraft, type ListingPhoto } from '../lib/listings'
+import {
+  SCHEDULE_MAX_DAYS, deleteListing, isScheduled, loadOwnedListing, saveListing, toDateTimeInput, validateListing,
+  type ListingDraft, type ListingPhoto,
+} from '../lib/listings'
 import type { Listing } from '../lib/types'
 
 const INPUT = 'mt-2 w-full rounded-lg border border-gray-300 px-3 py-3 text-base focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20'
@@ -21,7 +24,7 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
   const navigate = useNavigate()
   const [listingId] = useState(() => id ?? crypto.randomUUID())
   const [original, setOriginal] = useState<Listing | null>(null)
-  const [draft, setDraft] = useState<ListingDraft>({ title: '', price: '', priceKrw: '', negotiable: false, category: '', place: '', placeDetail: '', description: '' })
+  const [draft, setDraft] = useState<ListingDraft>({ title: '', price: '', priceKrw: '', negotiable: false, publishAt: '', category: '', place: '', placeDetail: '', description: '' })
   const [photos, setPhotos] = useState<ListingPhoto[]>([])
   const [loading, setLoading] = useState(Boolean(id))
   const [loadError, setLoadError] = useState('')
@@ -32,6 +35,10 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
   const previewUrls = useRef(new Set<string>())
   const mounted = useRef(true)
   const locked = Boolean(busy) || processing
+  // "예약하기"를 골랐는지. 시각을 아직 안 골랐을 수도 있어서 입력값과 따로 둔다
+  const [scheduling, setScheduling] = useState(false)
+  const [minPublishAt] = useState(() => toDateTimeInput(Date.now()))
+  const canSchedule = !id || (original ? isScheduled(original) : false)
 
   useEffect(() => {
     mounted.current = true
@@ -46,7 +53,8 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
       if (!active) return
       if (!listing) { setLoadError('글이 없거나 수정 권한이 없어요.'); return }
       setOriginal(listing)
-      setDraft({ title: listing.title, price: String(listing.price), priceKrw: listing.price_krw ? String(listing.price_krw) : '', negotiable: Boolean(listing.negotiable), category: listing.category, place: listing.place, placeDetail: listing.place_detail ?? '', description: listing.description })
+      setDraft({ title: listing.title, price: String(listing.price), priceKrw: listing.price_krw ? String(listing.price_krw) : '', negotiable: Boolean(listing.negotiable), publishAt: isScheduled(listing) ? toDateTimeInput(listing.published_at) : '', category: listing.category, place: listing.place, placeDetail: listing.place_detail ?? '', description: listing.description })
+      setScheduling(isScheduled(listing))
       setPhotos(listing.image_urls.map((url) => ({ id: crypto.randomUUID(), previewUrl: url, existingUrl: url })))
     }).catch(() => {
       if (active) setLoadError('글을 불러오지 못했어요. 다시 시도해 주세요.')
@@ -88,13 +96,14 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (locked || (id && !original)) return
+    if (canSchedule && scheduling && !draft.publishAt) { setError('예약할 날짜와 시각을 골라 주세요.'); return }
     const validationError = validateListing(draft, photos.length)
     if (validationError) { setError(validationError); return }
     setBusy('save')
     setError('')
     try {
       await saveListing({ id: listingId, userId, original, draft, photos })
-      if (mounted.current) navigate('/me', { replace: true, state: { listingNotice: id ? '글을 수정했어요.' : '글을 등록했어요.' } })
+      if (mounted.current) navigate('/me', { replace: true, state: { listingNotice: id ? '글을 수정했어요.' : draft.publishAt ? '글을 예약했어요. 예약한 시각에 공개돼요.' : '글을 등록했어요.' } })
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : '글을 저장하지 못했어요.')
     } finally {
@@ -189,6 +198,31 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
               <input value={draft.placeDetail} onChange={(event) => setDraft({ ...draft, placeDetail: event.target.value })} required maxLength={PLACE_DETAIL_MAX} className={INPUT} placeholder="예: CAS 건물 앞" aria-describedby="place-detail-help" />
               <span id="place-detail-help" className="mt-1 block text-xs font-normal text-gray-500">집 주소나 방 번호 대신, 캠퍼스 안 사람이 많은 곳을 적어 주세요. ({PLACE_DETAIL_MAX}자 이내)</span>
             </label>
+          )}
+          {/* 예약 게시: 새 글과 아직 공개 전인 예약 글에서만 고를 수 있다 */}
+          {canSchedule && (
+            <fieldset>
+              <legend className="text-sm font-semibold">올리는 시각</legend>
+              <div className="mt-1 flex gap-4">
+                <label className="flex min-h-11 items-center gap-2 text-sm">
+                  <input type="radio" name="publish-mode" checked={!scheduling} onChange={() => { setScheduling(false); setDraft({ ...draft, publishAt: '' }) }} className="h-4 w-4 accent-brand" />
+                  지금 올리기
+                </label>
+                <label className="flex min-h-11 items-center gap-2 text-sm">
+                  <input type="radio" name="publish-mode" checked={scheduling} onChange={() => setScheduling(true)} className="h-4 w-4 accent-brand" />
+                  예약하기
+                </label>
+              </div>
+              {scheduling && (
+                <>
+                  <input type="datetime-local" aria-label="예약 시각" value={draft.publishAt} min={minPublishAt}
+                    onChange={(event) => setDraft({ ...draft, publishAt: event.target.value })} className={INPUT} aria-describedby="publish-help" />
+                  <p id="publish-help" className="mt-1 text-xs font-normal text-gray-500">
+                    이 시각이 되면 자동으로 목록에 올라와요. 그 전에는 나만 볼 수 있고, 내 활동에서 고치거나 지울 수 있어요. 내 기기 시간 기준이고, {SCHEDULE_MAX_DAYS}일 뒤까지 예약할 수 있어요.
+                  </p>
+                </>
+              )}
+            </fieldset>
           )}
           <label className="block text-sm font-semibold">설명
             <textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={5} className={INPUT} placeholder="물건의 상태와 거래할 때 알아야 할 내용을 적어 주세요." />

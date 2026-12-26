@@ -58,6 +58,7 @@ create table if not exists public.listings (
   buyer_confirmed_at  timestamptz,             -- 구매자가 확인한 시각
   reported            boolean not null default false,
   hidden              boolean not null default false,  -- 판매자가 숨긴 글. 홈 목록에만 안 나온다 (주소로는 열린다)
+  published_at        timestamptz not null default now(),  -- 공개 시각. 미래면 예약 글(그때까지 판매자만 본다). 끌어올리면 지금으로 바뀐다
   created_at          timestamptz not null default now(),
   constraint listings_title_length  check (char_length(btrim(title)) between 1 and 60),
   constraint listings_price_range   check (price >= 0),
@@ -99,6 +100,16 @@ alter table public.listings add constraint listings_negotiable
 --   2026-12-26: 숨기기(hidden) 추가. 글을 지우지 않고 홈 목록에서만 내린다. 예전 글은 모두 보이는 상태
 alter table public.listings add column if not exists hidden boolean not null default false;
 
+--   2026-12-26: 공개 시각(published_at) 추가 — 예약 게시와 끌어올리기에 쓴다. 홈 목록의 최신순은 이 시각 기준
+--     · 예약 게시: 미래 시각을 넣으면 그때까지 판매자만 볼 수 있다 (5-2)
+--     · 끌어올리기: 공개 시각을 지금으로 바꾼다. 3일에 한 번, 판매중인 글만 (4-1 trigger 가 검사)
+--     · 예전 글은 등록 시각(created_at)을 공개 시각으로 삼는다
+alter table public.listings add column if not exists published_at timestamptz;
+update public.listings set published_at = created_at where published_at is null;
+alter table public.listings alter column published_at set default now();
+alter table public.listings alter column published_at set not null;
+create index if not exists listings_published_at_idx on public.listings (published_at desc);
+
 -- 1-3. comments: 비밀댓글 (parent_id 가 비어 있으면 댓글, 있으면 그 댓글의 답글)
 create table if not exists public.comments (
   id         uuid primary key default gen_random_uuid(),
@@ -106,9 +117,14 @@ create table if not exists public.comments (
   author_id  uuid not null references public.profiles (id) on delete cascade,
   parent_id  uuid references public.comments (id) on delete cascade,
   body       text not null,
+  is_secret  boolean not null default true,   -- true = 비밀댓글(판매자와 당사자만), false = 공개 댓글(로그인한 모두)
   created_at timestamptz not null default now(),
   constraint comments_body_length check (char_length(btrim(body)) between 1 and 1000)
 );
+
+--   2026-12-26: 공개 댓글 추가. is_secret 이 false 면 로그인한 모두가 읽는다. 예전 댓글은 모두 비밀
+--     · 답글은 원 댓글을 따라간다 (4-3 trigger). 한번 쓴 댓글은 공개/비밀을 바꿀 수 없다 (수정 권한이 내용뿐)
+alter table public.comments add column if not exists is_secret boolean not null default true;
 
 -- 1-4. ratings: 평점 (거래 하나에서 한 사람이 한 번만)
 create table if not exists public.ratings (
@@ -271,6 +287,11 @@ begin
     new.seller_completed_at := null;
     new.buyer_confirmed_at  := null;
     new.reported            := false;
+    -- 공개 시각: 과거로는 못 넣는다. 예약은 60일 뒤까지
+    new.published_at := greatest(coalesce(new.published_at, now()), now());
+    if new.published_at > now() + interval '60 days' then
+      raise exception '예약은 60일 뒤까지만 할 수 있습니다.';
+    end if;
     return new;
   end if;
 
@@ -296,6 +317,27 @@ begin
   if uid = old.seller_id then
     -- 판매자는 구매자 확인 시각을 건드릴 수 없다
     new.buyer_confirmed_at := old.buyer_confirmed_at;
+
+    -- 공개 시각을 바꾸는 경우는 두 가지뿐이다
+    new.published_at := coalesce(new.published_at, old.published_at);
+    if new.published_at is distinct from old.published_at then
+      if old.published_at > now() then
+        -- (1) 아직 공개 전인 예약 글: 예약 시각을 바꾸거나 지금 공개한다
+        new.published_at := greatest(new.published_at, now());
+        if new.published_at > now() + interval '60 days' then
+          raise exception '예약은 60일 뒤까지만 할 수 있습니다.';
+        end if;
+      else
+        -- (2) 끌어올리기: 3일에 한 번, 판매중인 글만. 시각은 DB 가 지금으로 정한다
+        if old.status <> 'available' or new.status <> 'available' then
+          raise exception '판매중인 글만 끌어올릴 수 있습니다.';
+        end if;
+        if old.published_at > now() - interval '3 days' then
+          raise exception '끌어올리기는 3일에 한 번만 할 수 있습니다.';
+        end if;
+        new.published_at := now();
+      end if;
+    end if;
 
     -- 구매자가 이미 확인한 거래: 상태·구매자 고정 (제목·설명 등은 고칠 수 있다)
     if old.buyer_confirmed_at is not null then
@@ -391,6 +433,8 @@ begin
       if parent.listing_id <> new.listing_id then
         raise exception '다른 글의 댓글에는 답글을 달 수 없습니다.';
       end if;
+      -- 답글의 공개/비밀은 원 댓글을 따라간다 (화면이 보낸 값은 무시)
+      new.is_secret := parent.is_secret;
     end if;
     return new;
   end if;
@@ -400,6 +444,7 @@ begin
   new.listing_id := old.listing_id;
   new.author_id  := old.author_id;
   new.parent_id  := old.parent_id;
+  new.is_secret  := old.is_secret;
   new.created_at := old.created_at;
   return new;
 end;
@@ -511,7 +556,7 @@ grant select (id, nickname, rating_avg, rating_count, completed_count, created_a
 grant update (nickname)      on public.profiles to authenticated;
 
 grant select, insert, delete on public.listings to authenticated;
-grant update (title, price, price_krw, negotiable, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at, hidden)
+grant update (title, price, price_krw, negotiable, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at, hidden, published_at)
   on public.listings to authenticated;
 
 grant select, insert, delete on public.comments to authenticated;
@@ -541,12 +586,17 @@ create policy "profiles: 본인만 수정" on public.profiles
   with check (id = auth.uid());
 
 -- 5-2. listings
---   읽기: 로그인 사용자 누구나. 단 신고로 내려간 글(reported)은 판매자와 구매자만 / 등록: 본인 이름으로만
+--   읽기: 로그인 사용자 누구나. 단 신고로 내려간 글(reported)과 아직 공개 전인 예약 글은 판매자(와 구매자)만
+--   등록: 본인 이름으로만
 --   수정: 판매자, 그리고 구매자(확인만 — 4-1 trigger 가 제한) / 삭제: 판매자, 확정 전까지만
 drop policy if exists "listings: 로그인 사용자 읽기" on public.listings;
 create policy "listings: 로그인 사용자 읽기" on public.listings
   for select to authenticated
-  using (not reported or seller_id = auth.uid() or buyer_id = auth.uid());
+  using (
+    seller_id = auth.uid()
+    or buyer_id = auth.uid()
+    or (not reported and published_at <= now())
+  );
 
 drop policy if exists "listings: 본인 이름으로 등록" on public.listings;
 create policy "listings: 본인 이름으로 등록" on public.listings
@@ -564,15 +614,16 @@ create policy "listings: 판매자 삭제" on public.listings
   for delete to authenticated
   using (seller_id = auth.uid() and buyer_confirmed_at is null);
 
--- 5-3. comments (비밀댓글)
---   읽기: 그 글의 판매자, 댓글 작성자 본인, 답글이면 원 댓글 작성자
+-- 5-3. comments (비밀댓글 + 공개 댓글)
+--   읽기: 공개 댓글은 로그인 사용자 누구나. 비밀댓글은 그 글의 판매자, 댓글 작성자 본인, 답글이면 원 댓글 작성자
 --   쓰기: 본인 이름으로만. 답글은 그 글의 판매자 또는 원 댓글 작성자만
 --   수정·삭제: 작성자만 (수정은 내용만)
 drop policy if exists "comments: 당사자만 읽기" on public.comments;
 create policy "comments: 당사자만 읽기" on public.comments
   for select to authenticated
   using (
-    author_id = auth.uid()
+    not is_secret
+    or author_id = auth.uid()
     or private.listing_seller_id(listing_id) = auth.uid()
     or (parent_id is not null and private.comment_author_id(parent_id) = auth.uid())
   );
