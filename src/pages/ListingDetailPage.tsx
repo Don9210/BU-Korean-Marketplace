@@ -118,7 +118,7 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
           <section className="p-4 md:pt-0">
             {Boolean(listing.hidden) && (
               <p role="status" className="mb-3 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700">
-                {isSeller ? '숨긴 글이에요. 홈 목록에 보이지 않아요.' : '판매자가 숨긴 글이에요.'}
+                {isSeller ? '숨긴 글이에요. 홈 목록에 보이지 않아요. 이미 댓글을 단 사람, 거래 중인 구매자, 관심에 담은 사람은 여전히 볼 수 있어요.' : '판매자가 숨긴 글이에요.'}
               </p>
             )}
             <div className="flex items-center gap-2">
@@ -203,7 +203,7 @@ function HideToggle({ listing, userId, onChanged }: { listing: Listing; userId: 
       >
         {busy ? '바꾸는 중…' : hidden ? '숨기기 해제 (목록에 다시 보이기)' : '목록에서 숨기기'}
       </button>
-      {!hidden && <p className="mt-1 text-xs text-gray-500">글을 지우지 않고 홈 목록에서만 내려요. 댓글과 거래 기록은 그대로 남아요.</p>}
+      {!hidden && <p className="mt-1 text-xs text-gray-500">글을 지우지 않고 홈 목록에서만 내려요. 이미 댓글을 단 사람, 거래 중인 구매자, 관심에 담은 사람은 여전히 볼 수 있어요.</p>}
       {error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
     </div>
   )
