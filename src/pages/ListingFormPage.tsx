@@ -21,7 +21,7 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
   const navigate = useNavigate()
   const [listingId] = useState(() => id ?? crypto.randomUUID())
   const [original, setOriginal] = useState<Listing | null>(null)
-  const [draft, setDraft] = useState<ListingDraft>({ title: '', price: '', priceKrw: '', category: '', place: '', placeDetail: '', description: '' })
+  const [draft, setDraft] = useState<ListingDraft>({ title: '', price: '', priceKrw: '', negotiable: false, category: '', place: '', placeDetail: '', description: '' })
   const [photos, setPhotos] = useState<ListingPhoto[]>([])
   const [loading, setLoading] = useState(Boolean(id))
   const [loadError, setLoadError] = useState('')
@@ -46,7 +46,7 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
       if (!active) return
       if (!listing) { setLoadError('글이 없거나 수정 권한이 없어요.'); return }
       setOriginal(listing)
-      setDraft({ title: listing.title, price: String(listing.price), priceKrw: listing.price_krw ? String(listing.price_krw) : '', category: listing.category, place: listing.place, placeDetail: listing.place_detail ?? '', description: listing.description })
+      setDraft({ title: listing.title, price: String(listing.price), priceKrw: listing.price_krw ? String(listing.price_krw) : '', negotiable: Boolean(listing.negotiable), category: listing.category, place: listing.place, placeDetail: listing.place_detail ?? '', description: listing.description })
       setPhotos(listing.image_urls.map((url) => ({ id: crypto.randomUUID(), previewUrl: url, existingUrl: url })))
     }).catch(() => {
       if (active) setLoadError('글을 불러오지 못했어요. 다시 시도해 주세요.')
@@ -158,6 +158,16 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
             <input type="text" inputMode="numeric" value={draft.priceKrw} onChange={(event) => setDraft({ ...draft, priceKrw: event.target.value })} className={INPUT} placeholder="예: 30000" aria-describedby="krw-help" />
             <span id="krw-help" className="mt-1 block text-xs font-normal text-gray-500">원화로도 받을 수 있으면 금액을 적어 주세요. 비워 두면 달러로만 거래해요.</span>
           </label>
+          {/* 무료 나눔(가격 0)에는 가격 제안 체크가 나오지 않는다 */}
+          {!/^0+$/.test(draft.price.trim()) && (
+            <div>
+              <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+                <input type="checkbox" checked={draft.negotiable} onChange={(event) => setDraft({ ...draft, negotiable: event.target.checked })} className="h-5 w-5 accent-brand" aria-describedby="negotiable-help" />
+                가격 제안 받아요
+              </label>
+              <p id="negotiable-help" className="text-xs text-gray-500">체크하면 글에 “가격 제안 가능”이 표시돼요. 제안은 댓글로 받아요.</p>
+            </div>
+          )}
           <label className="block text-sm font-semibold">카테고리
             <select aria-label="카테고리" value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value as Category })} required className={INPUT}>
               <option value="">선택해 주세요</option>{CATEGORIES.map((value) => <option key={value}>{value}</option>)}

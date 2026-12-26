@@ -41,6 +41,8 @@
 
 7. **관심(하트)** — 상세 화면에서 하트를 눌러 글을 관심에 담고, 다시 누르면 뺀다. 내 글에는 버튼이 없다. "내 활동"의 관심 목록에서 모아 본다(최근에 담은 순서). 누가 관심에 담았는지는 본인만 볼 수 있고 판매자에게도 보이지 않는다. 관심 개수 표시·알림은 없다. (2026-12-26 추가)
 
+8. **가격 제안 표시(네고)** — 글 등록·수정에서 "가격 제안 받아요"를 체크하면 목록에 "제안 가능", 상세에 "가격 제안 가능"이 보인다. 표시만 하는 기능이고, 실제 제안은 댓글로 한다(제안 금액 입력 칸은 없다). 무료 나눔에는 체크가 없다. (2026-12-26 추가)
+
 ## 만들지 않는 기능 — 제안도 하지 마라
 
 실시간 채팅, 푸시 알림, 학교 선택, 결제·에스크로, 배송, 지도, 학생증 스캔, 관리자 승인, 독촉 알림, PC 전용 레이아웃.
@@ -58,7 +60,7 @@
 ```
 profiles  (id uuid PK → auth.users, email, nickname unique, rating_avg numeric null,
            rating_count int default 0, completed_count int default 0, created_at)
-listings  (id uuid PK, seller_id → profiles, title, price int, category, place, description,
+listings  (id uuid PK, seller_id → profiles, title, price int, negotiable bool default false, category, place, description,
            image_urls text[], status default 'available', buyer_id → profiles null,
            seller_completed_at null, buyer_confirmed_at null, reported bool default false, created_at)
 comments  (id uuid PK, listing_id → listings, author_id → profiles, parent_id → comments null,

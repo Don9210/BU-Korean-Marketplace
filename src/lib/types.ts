@@ -20,6 +20,7 @@ export interface Listing {
   title: string
   price: number // 달러 정수. 0 = 무료 나눔
   price_krw: number | null // 선택. "원화로도 받아요" 금액(원). 없으면 null
+  negotiable: boolean // "가격 제안 받아요" 표시. 무료 나눔에는 항상 false
   category: Category
   place: Place
   place_detail: string | null // 장소가 '기타'일 때 직접 적은 곳. 없으면 null

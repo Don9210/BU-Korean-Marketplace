@@ -8,6 +8,8 @@ export interface ListingDraft {
   price: string
   /** 선택. 원화로도 받을 때의 금액(원). 비우면 달러로만 거래 */
   priceKrw: string
+  /** "가격 제안 받아요" 체크. 무료 나눔이면 저장할 때 꺼진다 */
+  negotiable: boolean
   category: Category | ''
   place: Place | ''
   /** 장소가 '기타'일 때 직접 적는 곳. 다른 장소를 고르면 저장하지 않는다 */
@@ -95,7 +97,8 @@ export async function saveListing({ id, userId, original, draft, photos }: {
   }
 
   const values = {
-    title: draft.title.trim(), price: Number(draft.price), price_krw: parseKrw(draft.priceKrw), category: draft.category,
+    title: draft.title.trim(), price: Number(draft.price), price_krw: parseKrw(draft.priceKrw),
+    negotiable: draft.negotiable && Number(draft.price) > 0, category: draft.category,
     place: draft.place, place_detail: draft.place === '기타' ? draft.placeDetail.trim() : null, description: draft.description.trim(), image_urls: imageUrls,
   }
   const query = original
@@ -108,7 +111,7 @@ export async function saveListing({ id, userId, original, draft, photos }: {
     // 응답을 잃었어도 저장됐을 수 있다. 확인 없이 사진을 지우지 않는다.
     let persisted: Listing | null = null
     try { persisted = await loadOwnedListing(id, userId) } catch { /* 결과 불명: 사진 보존 */ }
-    if (persisted && persisted.title === values.title && persisted.price === values.price && persisted.price_krw === values.price_krw &&
+    if (persisted && persisted.title === values.title && persisted.price === values.price && persisted.price_krw === values.price_krw && Boolean(persisted.negotiable) === values.negotiable &&
       persisted.category === values.category && persisted.place === values.place && (persisted.place_detail ?? null) === values.place_detail &&
       persisted.description === values.description && JSON.stringify(persisted.image_urls) === JSON.stringify(imageUrls)) {
       saved = persisted

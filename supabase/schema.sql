@@ -46,6 +46,7 @@ create table if not exists public.listings (
   title               text not null,
   price               int  not null,           -- 달러 정수. 0 = 무료 나눔
   price_krw           int,                     -- 선택. "원화로도 받아요" 금액(원). 비우면 달러로만 거래
+  negotiable          boolean not null default false,  -- "가격 제안 받아요" 표시. 무료 나눔에는 켤 수 없다
   category            text not null,
   place               text not null,
   place_detail        text,                    -- 장소가 '기타'일 때 직접 적은 곳 (예: CAS 건물 앞). 그 밖에는 비운다
@@ -87,6 +88,12 @@ alter table public.listings add column if not exists place_detail text;
 alter table public.listings drop constraint if exists listings_place_detail;
 alter table public.listings add constraint listings_place_detail
   check (place_detail is null or (place = '기타' and char_length(btrim(place_detail)) between 1 and 30));
+
+--   2026-12-26: "가격 제안 받아요" 표시(negotiable) 추가. 예전 글은 모두 꺼짐. 무료 나눔(price = 0)에는 켤 수 없다
+alter table public.listings add column if not exists negotiable boolean not null default false;
+alter table public.listings drop constraint if exists listings_negotiable;
+alter table public.listings add constraint listings_negotiable
+  check (not negotiable or price > 0);
 
 -- 1-3. comments: 비밀댓글 (parent_id 가 비어 있으면 댓글, 있으면 그 댓글의 답글)
 create table if not exists public.comments (
@@ -413,7 +420,7 @@ grant select (id, nickname, rating_avg, rating_count, completed_count, created_a
 grant update (nickname)      on public.profiles to authenticated;
 
 grant select, insert, delete on public.listings to authenticated;
-grant update (title, price, price_krw, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at)
+grant update (title, price, price_krw, negotiable, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at)
   on public.listings to authenticated;
 
 grant select, insert, delete on public.comments to authenticated;

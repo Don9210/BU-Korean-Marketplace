@@ -125,7 +125,13 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
             </div>
             <h1 className="mt-2 break-words font-sans text-2xl font-bold tracking-tight text-gray-900">{listing.title}</h1>
             <div className="mt-1 flex items-center justify-between gap-3">
-              <p className="text-xl font-extrabold text-gray-900">{formatPrice(listing.price)}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xl font-extrabold text-gray-900">{formatPrice(listing.price)}</p>
+                {/* DB 에 칸이 아직 없을 때(값 없음)도 안전하게 넘어간다 */}
+                {Boolean(listing.negotiable) && listing.price > 0 && (
+                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-800">가격 제안 가능</span>
+                )}
+              </div>
               {/* 관심(하트): 내 글에는 보이지 않는다 */}
               {!isSeller && <FavoriteButton listingId={listing.id} userId={userId} />}
             </div>

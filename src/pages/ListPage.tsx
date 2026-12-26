@@ -242,6 +242,9 @@ function ListingCard({ listing }: { listing: Listing }) {
               {STATUS_LABELS[listing.status]}
             </span>
             <span className="truncate text-base font-bold text-gray-900">{formatPrice(listing.price)}</span>
+            {Boolean(listing.negotiable) && listing.price > 0 && (
+              <span className="shrink-0 text-xs text-gray-500">제안 가능</span>
+            )}
           </div>
         </div>
       </Link>
