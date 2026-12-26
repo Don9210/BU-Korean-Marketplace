@@ -58,3 +58,8 @@ export function IconTag(props: IconProps) {
 export function IconChat(props: IconProps) {
   return <Base {...props}><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.6A8 8 0 1 1 21 12z" /></Base>
 }
+
+/** 하트 (관심). 채운 하트는 fill="currentColor" 를 넘긴다 */
+export function IconHeart(props: IconProps) {
+  return <Base {...props}><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2z" /></Base>
+}

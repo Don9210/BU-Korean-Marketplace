@@ -39,6 +39,8 @@
 5. **거래 상태 & 완료 확인** — 판매자가 판매중/예약중/거래완료 변경. 완료 시 댓글 단 사람 중 구매자 선택 → 구매자가 확인 → 양쪽 `completed_count` +1 (DB trigger)
 6. **평점/리뷰** — 양쪽 확인이 끝난 거래에서 상대를 1~5점 평가(거래당 1회). 프로필에 평균 평점 표시. 평점이 없으면 "아직 평가 없음"
 
+7. **관심(하트)** — 상세 화면에서 하트를 눌러 글을 관심에 담고, 다시 누르면 뺀다. 내 글에는 버튼이 없다. "내 활동"의 관심 목록에서 모아 본다(최근에 담은 순서). 누가 관심에 담았는지는 본인만 볼 수 있고 판매자에게도 보이지 않는다. 관심 개수 표시·알림은 없다. (2026-12-26 추가)
+
 ## 만들지 않는 기능 — 제안도 하지 마라
 
 실시간 채팅, 푸시 알림, 학교 선택, 결제·에스크로, 배송, 지도, 학생증 스캔, 관리자 승인, 독촉 알림, PC 전용 레이아웃.
@@ -51,7 +53,7 @@
 - 사진 최대 5장. 가격은 달러 정수, 0 = "무료 나눔".
 - 원화 가격(`price_krw`)은 선택 입력. "원화로도 받아요"라는 뜻이며 판매자가 금액을 직접 적는다(자동 환산 없음). 무료 나눔에는 적지 않는다.
 
-## DB — 테이블 4개만. 더 필요하면 먼저 물어봐라
+## DB — 테이블 5개만. 더 필요하면 먼저 물어봐라
 
 ```
 profiles  (id uuid PK → auth.users, email, nickname unique, rating_avg numeric null,
@@ -63,6 +65,7 @@ comments  (id uuid PK, listing_id → listings, author_id → profiles, parent_i
            body, created_at)
 ratings   (id uuid PK, listing_id → listings, rater_id → profiles, ratee_id → profiles,
            score int 1~5, created_at, unique(listing_id, rater_id))
+favorites (user_id → profiles, listing_id → listings, created_at, PK(user_id, listing_id))
 ```
 
 RLS(접근 규칙)는 반드시 DB에 넣는다:
@@ -70,6 +73,7 @@ RLS(접근 규칙)는 반드시 DB에 넣는다:
 - `comments` 읽기는 그 글의 `seller_id` 본인, `author_id` 본인, 또는 답글인 경우 원 댓글(`parent_id`)의 작성자 본인만(구매자가 판매자의 답글을 볼 수 있어야 한다). 삽입은 본인 `author_id`로만. 답글 삽입은 그 글의 `seller_id` 또는 원 댓글 작성자만. 수정·삭제는 작성자만.
 - `listings` 수정·삭제는 `seller_id` 본인만. `buyer_confirmed_at`만 `buyer_id` 본인이 쓸 수 있다.
 - `ratings` 삽입은 `buyer_confirmed_at`이 있는 글에서, rater가 그 글의 seller 또는 buyer일 때만.
+- `favorites` 읽기·삽입·삭제는 본인 `user_id` 것만. 내 글에는 삽입할 수 없다.
 - `profiles` 수정은 본인만. `completed_count`, `rating_avg`, `rating_count`는 trigger가 갱신한다. 화면 코드에서 직접 올리지 마라.
 - `auth.users` 생성 시 이메일이 `@bu.edu`로 끝나지 않으면 거부.
 - SQL은 `supabase/schema.sql`에 보관한다.
@@ -90,7 +94,7 @@ RLS(접근 규칙)는 반드시 DB에 넣는다:
 
 ## 화면 7개 (이것만)
 
-1 로그인(이메일) · 2 코드 입력 · 3 프로필 설정(닉네임) · 4 목록(홈) · 5 글 등록/수정 · 6 상세(+비밀댓글) · 7 내 활동(내 글, 내가 댓글 단 글, 확인 대기 거래, 평가할 거래)
+1 로그인(이메일) · 2 코드 입력 · 3 프로필 설정(닉네임) · 4 목록(홈) · 5 글 등록/수정 · 6 상세(+비밀댓글) · 7 내 활동(내 글, 내가 댓글 단 글, 확인 대기 거래, 평가할 거래, 관심 목록)
 
 ## 작업 방식
 

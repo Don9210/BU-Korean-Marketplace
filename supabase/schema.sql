@@ -1,5 +1,5 @@
 -- =====================================================================
--- bu-market DB 설계도 (테이블 4개 + 접근 규칙(RLS) + trigger)
+-- bu-market DB 설계도 (테이블 5개 + 접근 규칙(RLS) + trigger)
 --
 -- 실행 방법: Supabase 대시보드 → SQL Editor → 이 파일 전체를 붙여 넣고 Run.
 -- 여러 번 실행해도 안전하다. (이미 있는 것은 건너뛰거나 새로 덮어쓴다)
@@ -20,7 +20,7 @@ grant usage on schema private to authenticated;
 
 
 -- ---------------------------------------------------------------------
--- 1. 테이블 4개
+-- 1. 테이블 5개
 -- ---------------------------------------------------------------------
 
 -- 1-1. profiles: 사용자 (가입하면 trigger 가 자동으로 한 줄 만든다)
@@ -111,6 +111,15 @@ create table if not exists public.ratings (
   constraint ratings_once_per_deal unique (listing_id, rater_id)
 );
 
+-- 1-5. favorites: 관심 (누가 어떤 글에 하트를 눌렀는지. 한 사람이 한 글에 한 번만) (2026-12-26)
+--   글이나 사용자가 지워지면 관심도 함께 지워진다
+create table if not exists public.favorites (
+  user_id    uuid not null references public.profiles (id) on delete cascade,
+  listing_id uuid not null references public.listings (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, listing_id)
+);
+
 -- 자주 찾는 기준에 색인(index)을 달아 목록이 빨리 뜨게 한다
 create index if not exists listings_created_at_idx on public.listings (created_at desc);
 create index if not exists listings_seller_id_idx  on public.listings (seller_id);
@@ -119,6 +128,7 @@ create index if not exists comments_listing_id_idx on public.comments (listing_i
 create index if not exists comments_author_id_idx  on public.comments (author_id);
 create index if not exists comments_parent_id_idx  on public.comments (parent_id);
 create index if not exists ratings_ratee_id_idx    on public.ratings (ratee_id);
+create index if not exists favorites_listing_id_idx on public.favorites (listing_id);
 
 
 -- ---------------------------------------------------------------------
@@ -389,10 +399,11 @@ alter table public.profiles enable row level security;
 alter table public.listings enable row level security;
 alter table public.comments enable row level security;
 alter table public.ratings  enable row level security;
+alter table public.favorites enable row level security;
 
 -- 권한(grant): "이 역할이 이 표에 어떤 동작을 시도할 수 있는가". 규칙(policy)보다 먼저 검사된다.
 -- 먼저 전부 거두고, 필요한 것만 다시 준다. (프로젝트 기본 설정이 무엇이든 결과가 같아진다)
-revoke all on public.profiles, public.listings, public.comments, public.ratings from anon, authenticated;
+revoke all on public.profiles, public.listings, public.comments, public.ratings, public.favorites from anon, authenticated;
 
 -- profiles 는 이메일(email) 칸만 빼고 읽게 한다. 이메일은 다른 가입자에게 보이면 안 된다.
 -- 내 이메일은 화면이 로그인 정보에서 가져오고, 알림 메일을 보내는 서버 함수는 관리자 역할로 읽는다.
@@ -410,8 +421,10 @@ grant update (body)          on public.comments to authenticated;
 
 grant select, insert         on public.ratings  to authenticated;
 
+grant select, insert, delete on public.favorites to authenticated;
+
 -- 서버 함수(Edge Function, 댓글 알림 메일)는 관리자 역할로 모든 표를 쓴다
-grant all on public.profiles, public.listings, public.comments, public.ratings to service_role;
+grant all on public.profiles, public.listings, public.comments, public.ratings, public.favorites to service_role;
 
 -- 5-1. profiles
 --   읽기: 로그인 사용자 누구나 (이메일 칸 제외, 위 grant 참고) / 수정: 본인의 닉네임만
@@ -511,6 +524,27 @@ create policy "ratings: 확정된 거래의 상대만 평가" on public.ratings
         )
     )
   );
+
+-- 5-5. favorites (관심)
+--   읽기·추가·취소 모두 본인 것만. 누가 어떤 글을 관심에 담았는지는 다른 사람(판매자 포함)에게 보이지 않는다
+--   내 글에는 관심을 누를 수 없다
+drop policy if exists "favorites: 본인 것만 읽기" on public.favorites;
+create policy "favorites: 본인 것만 읽기" on public.favorites
+  for select to authenticated
+  using (user_id = auth.uid());
+
+drop policy if exists "favorites: 본인 이름으로 추가" on public.favorites;
+create policy "favorites: 본인 이름으로 추가" on public.favorites
+  for insert to authenticated
+  with check (
+    user_id = auth.uid()
+    and private.listing_seller_id(listing_id) is distinct from auth.uid()
+  );
+
+drop policy if exists "favorites: 본인 것만 취소" on public.favorites;
+create policy "favorites: 본인 것만 취소" on public.favorites
+  for delete to authenticated
+  using (user_id = auth.uid());
 
 
 -- ---------------------------------------------------------------------

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type UIEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import Button from '../components/Button'
 import DealSection from '../components/DealSection'
+import FavoriteButton from '../components/FavoriteButton'
 import RatingSummary from '../components/RatingSummary'
 import SecretComments from '../components/SecretComments'
 import { useAuth } from '../lib/auth-context'
@@ -123,7 +124,11 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
               </span>
             </div>
             <h1 className="mt-2 break-words font-sans text-2xl font-bold tracking-tight text-gray-900">{listing.title}</h1>
-            <p className="mt-1 text-xl font-extrabold text-gray-900">{formatPrice(listing.price)}</p>
+            <div className="mt-1 flex items-center justify-between gap-3">
+              <p className="text-xl font-extrabold text-gray-900">{formatPrice(listing.price)}</p>
+              {/* 관심(하트): 내 글에는 보이지 않는다 */}
+              {!isSeller && <FavoriteButton listingId={listing.id} userId={userId} />}
+            </div>
             {/* DB 에 원화 칸이 아직 없을 때(값 없음)도 안전하게 넘어간다 */}
             {Boolean(listing.price_krw) && listing.price_krw !== null && (
               <p className="mt-1 text-sm text-gray-700">원화로도 받아요 · <span className="font-semibold">{formatKrw(listing.price_krw)}</span></p>
