@@ -54,6 +54,21 @@ export default function MyActivityPage() {
     <>
       <MyProfileCard refreshKey={confirmedCount} />
 
+      {/* 평가 유도: 평가할 거래가 남아 있는 동안 맨 위에 계속 보인다 */}
+      {(counts.rate ?? 0) > 0 && (
+        <button
+          type="button"
+          onClick={() => scrollTo('rate')}
+          className="mx-4 mt-4 flex w-[calc(100%-2rem)] items-center gap-2 rounded-xl bg-red-50 px-4 py-3 text-left active:bg-red-100 md:mx-6 md:w-[calc(100%-3rem)]"
+        >
+          <IconStar className="h-5 w-5 shrink-0 text-brand" />
+          <span className="min-w-0 flex-1 text-sm font-semibold text-gray-900">
+            평가를 기다리는 거래가 {counts.rate}건 있어요. 상대를 평가해 주세요.
+          </span>
+          <span className="shrink-0 text-sm font-semibold text-brand">평가하기 ›</span>
+        </button>
+      )}
+
       {/* 한눈에 보기: 5구역 개수. 폰에서는 칸이 좁아 간격과 글자를 조금 줄인다 */}
       <nav aria-label="내 활동 한눈에 보기" className="grid grid-cols-5 gap-1 border-b border-gray-100 px-4 py-4 md:gap-2 md:px-6">
         {SECTIONS.map(({ id, label, Icon, todo }) => {
@@ -81,7 +96,11 @@ export default function MyActivityPage() {
 
       {/* 넓은 화면에서는 묶음을 2칸으로 나란히 둔다 */}
       <div className="md:grid md:grid-cols-2 md:items-start md:[&>*:nth-child(odd)]:border-r md:[&>*:nth-child(odd)]:border-gray-100">
-        <DealsToConfirm id="confirm" onCount={onCount.confirm} onConfirmed={() => setConfirmedCount((count) => count + 1)} />
+        <DealsToConfirm id="confirm" onCount={onCount.confirm} onConfirmed={() => {
+          setConfirmedCount((count) => count + 1)
+          // 평가 유도: 거래를 확인하면 바로 평가할 거래 구역으로 내려간다
+          window.setTimeout(() => scrollTo('rate'), 300)
+        }} />
         <DealsToRate id="rate" onCount={onCount.rate} refreshKey={confirmedCount} />
         <MyListings id="selling" onCount={onCount.selling} />
         <MyCommentedListings id="commented" onCount={onCount.commented} />{/* 기능 4 */}

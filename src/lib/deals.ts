@@ -73,7 +73,14 @@ export async function confirmDeal(listingId: string, userId: string): Promise<Li
   if (!saved?.buyer_confirmed_at) {
     throw new Error('확인할 수 없는 거래예요. 판매자가 거래완료를 취소했을 수 있어요.')
   }
+  notifyDealsChanged()
   return saved
+}
+
+/** 거래를 확인하거나 평가를 보내면 알린다. 메뉴의 "내 활동" 숫자가 이 신호를 듣고 다시 센다. */
+export const DEALS_CHANGED_EVENT = 'bu-market:deals-changed'
+export function notifyDealsChanged() {
+  window.dispatchEvent(new Event(DEALS_CHANGED_EVENT))
 }
 
 /** 구매자: 내가 구매자로 선택됐지만 아직 확인하지 않은 거래 목록. */

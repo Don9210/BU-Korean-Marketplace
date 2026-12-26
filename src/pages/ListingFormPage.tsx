@@ -128,6 +128,11 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
   return (
     <section className="mx-auto max-w-xl p-4 md:py-8">
       <h1 className="text-xl font-bold">{id ? '글 수정' : '물건 등록'}</h1>
+      {/* 금지 품목·안전 안내 */}
+      <div className="mt-4 rounded-lg bg-gray-50 px-3 py-3 text-xs leading-relaxed text-gray-700">
+        <p><span className="font-semibold text-gray-900">올릴 수 없는 물건</span> · 술, 약(처방약 포함), 가품</p>
+        <p className="mt-1"><span className="font-semibold text-gray-900">안전 거래</span> · 직접 만나 물건을 확인한 뒤 결제하세요. 먼저 돈을 보내 달라는 요청은 조심하세요.</p>
+      </div>
       <form onSubmit={handleSave} className="mt-6 space-y-5" noValidate>
         <fieldset disabled={locked} className="space-y-5 disabled:opacity-70">
           <div>
