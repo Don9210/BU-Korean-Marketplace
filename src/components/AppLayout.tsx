@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth-context'
 import { DEALS_CHANGED_EVENT } from '../lib/deals'
 import { countPendingDeals } from '../lib/ratings'
 import { IconHome, IconPlusCircle, IconUser } from './icons'
+import Credits from './Credits'
 import SetupBanner from './SetupBanner'
 import SignOutButton from './SignOutButton'
 
@@ -96,8 +97,11 @@ export default function AppLayout() {
       </header>
 
       {/* 각 화면(pages/)이 이 자리에 들어온다 */}
-      <main className="flex-1 pb-20 md:pb-8">
-        <Outlet />
+      <main className="flex flex-1 flex-col pb-20 md:pb-8">
+        <div className="flex-1">
+          <Outlet />
+        </div>
+        <Credits />
       </main>
 
       {/* 폰용 아래 메뉴: 아이콘 + 글자 */}

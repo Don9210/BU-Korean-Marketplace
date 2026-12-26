@@ -1,4 +1,5 @@
 import { Outlet } from 'react-router-dom'
+import Credits from './Credits'
 import SetupBanner from './SetupBanner'
 
 // 넓은 화면의 소개 칸에 보여 주는 앱의 특징 3가지
@@ -40,6 +41,7 @@ export default function AuthLayout() {
           <main>
             <Outlet />
           </main>
+          <Credits />
         </div>
       </div>
     </div>
