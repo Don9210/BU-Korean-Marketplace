@@ -24,16 +24,33 @@ export function nextBumpTime(listing: Listing): number {
   return publishedTime(listing) + BUMP_INTERVAL_DAYS * DAY_MS
 }
 
-/** 시각을 날짜·시간 입력칸(datetime-local) 값으로 바꾼다. 내 기기 시간 기준 */
+// 예약·끌어올리기 시각은 전부 보스턴 시간으로 입력하고 보여 준다.
+// 직거래가 보스턴에서 이루어지므로, 한국에 있는 동안 예약해도 보스턴 시각으로 맞춘다. (서머타임은 자동 반영)
+const BOSTON_TIME_ZONE = 'America/New_York'
+const BOSTON_PARTS = new Intl.DateTimeFormat('en-US', {
+  timeZone: BOSTON_TIME_ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+})
+
+/** 시각을 날짜·시간 입력칸(datetime-local) 값 'YYYY-MM-DDTHH:mm' 으로 바꾼다. 보스턴 시간 기준 */
 export function toDateTimeInput(time: number | string): string {
-  const date = new Date(time)
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const parts: Record<string, string> = {}
+  for (const part of BOSTON_PARTS.formatToParts(new Date(time))) parts[part.type] = part.value
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
 }
 
-/** "1월 10일 오후 3:00" */
+/** 날짜·시간 입력칸 값(보스턴 시간)을 실제 시각(숫자)으로 바꾼다. 잘못된 값이면 NaN */
+export function fromDateTimeInput(text: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return Number.NaN
+  // 입력한 숫자를 일단 UTC 로 읽고, 그 시각이 보스턴에서 몇 시로 보이는지와의 차이만큼 옮긴다. (두 번 하면 서머타임 경계도 맞는다)
+  const wall = Date.parse(`${text.slice(0, 16)}:00Z`)
+  let time = wall
+  for (let i = 0; i < 2; i += 1) time += wall - Date.parse(`${toDateTimeInput(time)}:00Z`)
+  return time
+}
+
+/** "1월 10일 오후 3:00" (보스턴 시간) */
 export function formatDateTime(time: number | string): string {
-  return new Date(time).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return new Date(time).toLocaleString('ko-KR', { timeZone: BOSTON_TIME_ZONE, month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
 export interface ListingDraft {
@@ -43,7 +60,7 @@ export interface ListingDraft {
   priceKrw: string
   /** "가격 제안 받아요" 체크. 무료 나눔이면 저장할 때 꺼진다 */
   negotiable: boolean
-  /** 예약 게시 시각(입력칸 값, 내 기기 시간 'YYYY-MM-DDTHH:mm'). 비우면 지금 바로 올린다 */
+  /** 예약 게시 시각(입력칸 값, 보스턴 시간 'YYYY-MM-DDTHH:mm'). 비우면 지금 바로 올린다 */
   publishAt: string
   category: Category | ''
   place: Place | ''
@@ -87,7 +104,7 @@ export function validateListing(draft: ListingDraft, photoCount: number): string
   }
   if (Array.from(draft.description).length > 2000) return '설명은 2,000자 이하로 입력해 주세요.'
   if (draft.publishAt) {
-    const time = new Date(draft.publishAt).getTime()
+    const time = fromDateTimeInput(draft.publishAt)
     if (Number.isNaN(time)) return '예약 시각을 다시 선택해 주세요.'
     if (time <= Date.now()) return '예약 시각은 지금보다 뒤여야 해요.'
     if (time > Date.now() + SCHEDULE_MAX_DAYS * DAY_MS) return `예약은 ${SCHEDULE_MAX_DAYS}일 뒤까지만 할 수 있어요.`
@@ -146,7 +163,7 @@ export async function saveListing({ id, userId, original, draft, photos }: {
   const wasScheduled = original ? isScheduled(original) : false
   const publish: { published_at?: string } = {}
   if (!original || wasScheduled) {
-    if (draft.publishAt) publish.published_at = new Date(draft.publishAt).toISOString()
+    if (draft.publishAt) publish.published_at = new Date(fromDateTimeInput(draft.publishAt)).toISOString()
     else if (wasScheduled) publish.published_at = new Date().toISOString() // 예약을 풀고 지금 공개
   }
   const query = original

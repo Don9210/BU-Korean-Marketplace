@@ -215,10 +215,11 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
               </div>
               {scheduling && (
                 <>
-                  <input type="datetime-local" aria-label="예약 시각" value={draft.publishAt} min={minPublishAt}
+                  <p className="mt-1 text-sm font-semibold text-gray-900">예약 시각 <span className="font-normal text-gray-600">· 보스턴 시간으로 적어 주세요</span></p>
+                  <input type="datetime-local" aria-label="예약 시각 (보스턴 시간)" value={draft.publishAt} min={minPublishAt}
                     onChange={(event) => setDraft({ ...draft, publishAt: event.target.value })} className={INPUT} aria-describedby="publish-help" />
                   <p id="publish-help" className="mt-1 text-xs font-normal text-gray-500">
-                    이 시각이 되면 자동으로 목록에 올라와요. 그 전에는 나만 볼 수 있고, 내 활동에서 고치거나 지울 수 있어요. 내 기기 시간 기준이고, {SCHEDULE_MAX_DAYS}일 뒤까지 예약할 수 있어요.
+                    이 시각이 되면 자동으로 목록에 올라와요. 그 전에는 나만 볼 수 있고, 내 활동에서 고치거나 지울 수 있어요. {SCHEDULE_MAX_DAYS}일 뒤까지 예약할 수 있어요.
                   </p>
                 </>
               )}

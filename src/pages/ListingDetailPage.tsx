@@ -124,7 +124,7 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
             )}
             {isSeller && isScheduled(listing) && (
               <p role="status" className="mb-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">
-                예약된 글이에요. {formatDateTime(listing.published_at)}에 공개돼요. 그 전에는 나만 볼 수 있어요. 시각은 “글 수정·삭제”에서 바꿀 수 있어요.
+                예약된 글이에요. 보스턴 시간 {formatDateTime(listing.published_at)}에 공개돼요. 그 전에는 나만 볼 수 있어요. 시각은 “글 수정·삭제”에서 바꿀 수 있어요.
               </p>
             )}
             {Boolean(listing.hidden) && (
@@ -227,12 +227,12 @@ function BumpButton({ listing, userId, onChanged }: { listing: Listing; userId: 
         {busy ? '끌어올리는 중…' : '끌어올리기'}
       </button>
       {done ? (
-        <p role="status" className="mt-1 text-xs text-green-700">목록 맨 위로 올렸어요. {formatDateTime(next)}부터 다시 끌어올릴 수 있어요.</p>
+        <p role="status" className="mt-1 text-xs text-green-700">목록 맨 위로 올렸어요. {formatDateTime(next)}(보스턴 시간)부터 다시 끌어올릴 수 있어요.</p>
       ) : (
         <p className="mt-1 text-xs text-gray-500">
           {ready
             ? `글을 목록 맨 위로 올려요. ${BUMP_INTERVAL_DAYS}일에 한 번 할 수 있어요.`
-            : `${formatDateTime(next)}부터 다시 끌어올릴 수 있어요. (${BUMP_INTERVAL_DAYS}일에 한 번)`}
+            : `${formatDateTime(next)}(보스턴 시간)부터 다시 끌어올릴 수 있어요. (${BUMP_INTERVAL_DAYS}일에 한 번)`}
         </p>
       )}
       {error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
