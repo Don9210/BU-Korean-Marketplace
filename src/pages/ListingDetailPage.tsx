@@ -4,6 +4,7 @@ import Button from '../components/Button'
 import DealSection from '../components/DealSection'
 import FavoriteButton from '../components/FavoriteButton'
 import RatingSummary from '../components/RatingSummary'
+import ReportButton from '../components/ReportButton'
 import SecretComments from '../components/SecretComments'
 import { useAuth } from '../lib/auth-context'
 import { STATUS_LABELS, formatKrw, formatPrice, placeLabel, type ListingStatus } from '../lib/constants'
@@ -116,6 +117,11 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
 
         <div className="min-w-0">
           <section className="p-4 md:pt-0">
+            {listing.reported && isSeller && (
+              <p role="status" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
+                신고가 여러 건 들어와 글이 내려갔어요. 다른 사람에게 보이지 않고, 운영자가 확인하고 있어요.
+              </p>
+            )}
             {Boolean(listing.hidden) && (
               <p role="status" className="mb-3 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700">
                 {isSeller ? '숨긴 글이에요. 홈 목록에 보이지 않아요. 이미 댓글을 단 사람, 거래 중인 구매자, 관심에 담은 사람은 여전히 볼 수 있어요.' : '판매자가 숨긴 글이에요.'}
@@ -168,6 +174,9 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
           <DealSection listing={listing} onChanged={setListing} />
 
           <SecretComments listing={listing} userId={userId} />
+
+          {/* 신고: 내 글에는 보이지 않는다 */}
+          {!isSeller && <ReportButton listingId={listing.id} userId={userId} />}
         </div>
       </div>
     </article>

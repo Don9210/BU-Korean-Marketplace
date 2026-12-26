@@ -1,6 +1,6 @@
 import type { Category, ListingStatus, Place } from './constants'
 
-// DB 테이블 5개의 한 줄(행) 모양. supabase/schema.sql 과 똑같이 맞춘다.
+// DB 테이블 6개의 한 줄(행) 모양. supabase/schema.sql 과 똑같이 맞춘다.
 
 /** 화면이 읽을 수 있는 profiles 칸. 이메일(email) 칸은 DB 가 막아 두어서 '*' 로 요청하면 실패한다. */
 export const PROFILE_COLUMNS = 'id, nickname, rating_avg, rating_count, completed_count, created_at'
@@ -30,7 +30,7 @@ export interface Listing {
   buyer_id: string | null
   seller_completed_at: string | null
   buyer_confirmed_at: string | null
-  reported: boolean
+  reported: boolean // 신고가 3건 쌓여 내려간 글. 판매자와 구매자만 볼 수 있다
   hidden: boolean // 판매자가 숨긴 글. 홈 목록에만 안 나온다
   created_at: string
 }

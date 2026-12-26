@@ -1,5 +1,5 @@
 -- =====================================================================
--- bu-market DB 설계도 (테이블 5개 + 접근 규칙(RLS) + trigger)
+-- bu-market DB 설계도 (테이블 6개 + 접근 규칙(RLS) + trigger)
 --
 -- 실행 방법: Supabase 대시보드 → SQL Editor → 이 파일 전체를 붙여 넣고 Run.
 -- 여러 번 실행해도 안전하다. (이미 있는 것은 건너뛰거나 새로 덮어쓴다)
@@ -20,7 +20,7 @@ grant usage on schema private to authenticated;
 
 
 -- ---------------------------------------------------------------------
--- 1. 테이블 5개
+-- 1. 테이블 6개
 -- ---------------------------------------------------------------------
 
 -- 1-1. profiles: 사용자 (가입하면 trigger 가 자동으로 한 줄 만든다)
@@ -129,6 +129,25 @@ create table if not exists public.favorites (
   listing_id uuid not null references public.listings (id) on delete cascade,
   created_at timestamptz not null default now(),
   primary key (user_id, listing_id)
+);
+
+-- 1-6. reports: 신고 (한 사람이 한 글을 한 번만) (2026-12-26)
+--   서로 다른 3명이 신고하면 trigger(4-5)가 그 글의 reported 를 켜서 글이 내려간다
+--   운영자가 하는 일 (Supabase 대시보드 → Table Editor):
+--     · 신고 확인: reports 표에서 사유(reason)와 설명(detail)을 본다
+--     · 문제없는 글 되살리기: reports 에서 그 글의 신고 줄을 지우고, listings 에서 그 글의 reported 를 false 로
+--       (신고 줄을 안 지우면 다음 신고 한 번에 다시 내려간다)
+--     · 문제 있는 글: listings 에서 그 글을 지운다
+create table if not exists public.reports (
+  id          uuid primary key default gen_random_uuid(),
+  listing_id  uuid not null references public.listings (id) on delete cascade,
+  reporter_id uuid not null references public.profiles (id) on delete cascade,
+  reason      text not null,
+  detail      text not null default '',
+  created_at  timestamptz not null default now(),
+  constraint reports_reason check (reason in ('사기 의심', '금지 품목', '부적절한 내용', '기타')),
+  constraint reports_detail_length check (char_length(detail) <= 300),
+  constraint reports_once_per_listing unique (listing_id, reporter_id)
 );
 
 -- 자주 찾는 기준에 색인(index)을 달아 목록이 빨리 뜨게 한다
@@ -245,6 +264,14 @@ begin
     new.buyer_confirmed_at  := null;
     new.reported            := false;
     return new;
+  end if;
+
+  -- 신고가 3건 쌓여 4-5 trigger 가 글을 내리는 경우: reported 만 바꾸고 나머지는 그대로 둔다
+  -- (이 표시는 4-5 함수 안에서만 켜지고, 그 요청이 끝나면 사라진다)
+  if current_setting('private.reporting', true) = '1' then
+    result := old;
+    result.reported := new.reported;
+    return result;
   end if;
 
   -- 로그인 사용자가 아닌 경우(대시보드, 서버 함수)는 그대로 통과
@@ -401,6 +428,29 @@ create trigger refresh_rating
   after insert on public.ratings
   for each row execute function private.refresh_rating();
 
+-- 4-5. reports: 서로 다른 3명이 신고하면 그 글을 내린다 (listings.reported = true)
+--   내려간 글은 판매자와 구매자만 볼 수 있다 (5-2). 되살리기는 운영자가 한다 (1-6 설명)
+create or replace function private.hide_reported_listing()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if (select count(*) from public.reports r where r.listing_id = new.listing_id) >= 3 then
+    perform set_config('private.reporting', '1', true);
+    update public.listings set reported = true where id = new.listing_id and not reported;
+    perform set_config('private.reporting', '', true);
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists hide_reported_listing on public.reports;
+create trigger hide_reported_listing
+  after insert on public.reports
+  for each row execute function private.hide_reported_listing();
+
 
 -- ---------------------------------------------------------------------
 -- 5. 접근 규칙 (RLS)
@@ -411,10 +461,11 @@ alter table public.listings enable row level security;
 alter table public.comments enable row level security;
 alter table public.ratings  enable row level security;
 alter table public.favorites enable row level security;
+alter table public.reports   enable row level security;
 
 -- 권한(grant): "이 역할이 이 표에 어떤 동작을 시도할 수 있는가". 규칙(policy)보다 먼저 검사된다.
 -- 먼저 전부 거두고, 필요한 것만 다시 준다. (프로젝트 기본 설정이 무엇이든 결과가 같아진다)
-revoke all on public.profiles, public.listings, public.comments, public.ratings, public.favorites from anon, authenticated;
+revoke all on public.profiles, public.listings, public.comments, public.ratings, public.favorites, public.reports from anon, authenticated;
 
 -- profiles 는 이메일(email) 칸만 빼고 읽게 한다. 이메일은 다른 가입자에게 보이면 안 된다.
 -- 내 이메일은 화면이 로그인 정보에서 가져오고, 알림 메일을 보내는 서버 함수는 관리자 역할로 읽는다.
@@ -434,8 +485,10 @@ grant select, insert         on public.ratings  to authenticated;
 
 grant select, insert, delete on public.favorites to authenticated;
 
+grant select, insert         on public.reports   to authenticated;
+
 -- 서버 함수(Edge Function, 댓글 알림 메일)는 관리자 역할로 모든 표를 쓴다
-grant all on public.profiles, public.listings, public.comments, public.ratings, public.favorites to service_role;
+grant all on public.profiles, public.listings, public.comments, public.ratings, public.favorites, public.reports to service_role;
 
 -- 5-1. profiles
 --   읽기: 로그인 사용자 누구나 (이메일 칸 제외, 위 grant 참고) / 수정: 본인의 닉네임만
@@ -452,12 +505,12 @@ create policy "profiles: 본인만 수정" on public.profiles
   with check (id = auth.uid());
 
 -- 5-2. listings
---   읽기: 로그인 사용자 누구나 / 등록: 본인 이름으로만
+--   읽기: 로그인 사용자 누구나. 단 신고로 내려간 글(reported)은 판매자와 구매자만 / 등록: 본인 이름으로만
 --   수정: 판매자, 그리고 구매자(확인만 — 4-1 trigger 가 제한) / 삭제: 판매자, 확정 전까지만
 drop policy if exists "listings: 로그인 사용자 읽기" on public.listings;
 create policy "listings: 로그인 사용자 읽기" on public.listings
   for select to authenticated
-  using (true);
+  using (not reported or seller_id = auth.uid() or buyer_id = auth.uid());
 
 drop policy if exists "listings: 본인 이름으로 등록" on public.listings;
 create policy "listings: 본인 이름으로 등록" on public.listings
@@ -556,6 +609,22 @@ drop policy if exists "favorites: 본인 것만 취소" on public.favorites;
 create policy "favorites: 본인 것만 취소" on public.favorites
   for delete to authenticated
   using (user_id = auth.uid());
+
+-- 5-6. reports (신고)
+--   읽기: 본인이 한 신고만 (화면에 "신고한 글이에요"를 보여 주려고). 판매자도 누가 신고했는지 볼 수 없다
+--   쓰기: 본인 이름으로만, 남의 글에만. 수정·삭제 없음 (운영자는 대시보드에서 관리)
+drop policy if exists "reports: 본인 것만 읽기" on public.reports;
+create policy "reports: 본인 것만 읽기" on public.reports
+  for select to authenticated
+  using (reporter_id = auth.uid());
+
+drop policy if exists "reports: 본인 이름으로 남의 글만 신고" on public.reports;
+create policy "reports: 본인 이름으로 남의 글만 신고" on public.reports
+  for insert to authenticated
+  with check (
+    reporter_id = auth.uid()
+    and private.listing_seller_id(listing_id) is distinct from auth.uid()
+  );
 
 
 -- ---------------------------------------------------------------------

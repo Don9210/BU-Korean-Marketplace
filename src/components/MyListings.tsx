@@ -75,6 +75,7 @@ export default function MyListings({ id, onCount }: Props) {
                     {formatPrice(listing.price)}
                     <span className="ml-2 text-xs text-gray-600">{STATUS_LABELS[listing.status]}</span>
                     {Boolean(listing.hidden) && <span className="ml-2 rounded bg-gray-200 px-1.5 py-0.5 text-xs font-semibold text-gray-700">숨김</span>}
+                    {listing.reported && <span className="ml-2 rounded bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-800">신고로 내려감</span>}
                   </p>
                 </div>
               </Link>
