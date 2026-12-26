@@ -131,24 +131,32 @@ create table if not exists public.favorites (
   primary key (user_id, listing_id)
 );
 
--- 1-6. reports: 신고 (한 사람이 한 글을 한 번만) (2026-12-26)
---   서로 다른 3명이 신고하면 trigger(4-5)가 그 글의 reported 를 켜서 글이 내려간다
+-- 1-6. reports: 신고 (2026-12-26)
+--   글 신고(comment_id 비어 있음)와 댓글 신고(comment_id 있음) 두 가지. 한 사람이 같은 글·같은 댓글을 한 번만
+--   글 신고: 서로 다른 3명이 신고하면 trigger(4-5)가 그 글의 reported 를 켜서 글이 내려간다
+--   댓글 신고: 자동으로 일어나는 일은 없다. 운영자가 보고 처리한다 (비밀댓글은 볼 수 있는 사람이 둘뿐이라 3명이 모일 수 없다)
+--     · 신고된 댓글 내용은 comment_body 에 복사해 둔다. 글쓴이가 댓글을 지워도 신고 내용은 남는다
+--     · 문제 있는 댓글: comments 에서 그 댓글(id = comment_id)을 지운다
 --   운영자가 하는 일 (Supabase 대시보드 → Table Editor):
---     · 신고 확인: reports 표에서 사유(reason)와 설명(detail)을 본다
---     · 문제없는 글 되살리기: reports 에서 그 글의 신고 줄을 지우고, listings 에서 그 글의 reported 를 false 로
+--     · 신고 확인: reports 표에서 사유(reason)와 설명(detail)을 본다. comment_id 가 있으면 댓글 신고다
+--     · 문제없는 글 되살리기: reports 에서 그 글의 글 신고 줄을 지우고, listings 에서 그 글의 reported 를 false 로
 --       (신고 줄을 안 지우면 다음 신고 한 번에 다시 내려간다)
 --     · 문제 있는 글: listings 에서 그 글을 지운다
 create table if not exists public.reports (
   id          uuid primary key default gen_random_uuid(),
   listing_id  uuid not null references public.listings (id) on delete cascade,
   reporter_id uuid not null references public.profiles (id) on delete cascade,
+  comment_id  uuid,                        -- 댓글 신고일 때만. 댓글이 지워져도 신고는 남도록 연결(FK)은 걸지 않는다
+  comment_body text,                       -- 신고 당시의 댓글 내용. DB 가 직접 복사한다 (4-5)
   reason      text not null,
   detail      text not null default '',
   created_at  timestamptz not null default now(),
   constraint reports_reason check (reason in ('사기 의심', '금지 품목', '부적절한 내용', '기타')),
-  constraint reports_detail_length check (char_length(detail) <= 300),
-  constraint reports_once_per_listing unique (listing_id, reporter_id)
+  constraint reports_detail_length check (char_length(detail) <= 300)
 );
+-- 한 사람이 같은 글을 한 번만, 같은 댓글을 한 번만 신고한다
+create unique index if not exists reports_once_per_listing_idx on public.reports (listing_id, reporter_id) where comment_id is null;
+create unique index if not exists reports_once_per_comment_idx on public.reports (comment_id, reporter_id) where comment_id is not null;
 
 -- 자주 찾는 기준에 색인(index)을 달아 목록이 빨리 뜨게 한다
 create index if not exists listings_created_at_idx on public.listings (created_at desc);
@@ -428,7 +436,34 @@ create trigger refresh_rating
   after insert on public.ratings
   for each row execute function private.refresh_rating();
 
--- 4-5. reports: 서로 다른 3명이 신고하면 그 글을 내린다 (listings.reported = true)
+-- 4-5. reports
+--   댓글 신고: 신고 당시의 댓글 내용을 comment_body 에 복사한다 (화면이 보낸 값은 믿지 않는다)
+create or replace function private.fill_report()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.comment_body := null;
+  if new.comment_id is not null then
+    select c.body into new.comment_body
+    from public.comments c
+    where c.id = new.comment_id and c.listing_id = new.listing_id;
+    if not found then
+      raise exception '신고할 댓글을 찾을 수 없습니다.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists fill_report on public.reports;
+create trigger fill_report
+  before insert on public.reports
+  for each row execute function private.fill_report();
+
+--   글 신고: 서로 다른 3명이 신고하면 그 글을 내린다 (listings.reported = true)
 --   내려간 글은 판매자와 구매자만 볼 수 있다 (5-2). 되살리기는 운영자가 한다 (1-6 설명)
 create or replace function private.hide_reported_listing()
 returns trigger
@@ -437,7 +472,8 @@ security definer
 set search_path = ''
 as $$
 begin
-  if (select count(*) from public.reports r where r.listing_id = new.listing_id) >= 3 then
+  if new.comment_id is null
+    and (select count(*) from public.reports r where r.listing_id = new.listing_id and r.comment_id is null) >= 3 then
     perform set_config('private.reporting', '1', true);
     update public.listings set reported = true where id = new.listing_id and not reported;
     perform set_config('private.reporting', '', true);
@@ -612,18 +648,29 @@ create policy "favorites: 본인 것만 취소" on public.favorites
 
 -- 5-6. reports (신고)
 --   읽기: 본인이 한 신고만 (화면에 "신고한 글이에요"를 보여 주려고). 판매자도 누가 신고했는지 볼 수 없다
---   쓰기: 본인 이름으로만, 남의 글에만. 수정·삭제 없음 (운영자는 대시보드에서 관리)
+--   쓰기: 본인 이름으로만. 수정·삭제 없음 (운영자는 대시보드에서 관리)
+--     · 글 신고: 남의 글에만
+--     · 댓글 신고: 내가 볼 수 있는 남의 댓글에만 (안쪽 select 가 내 접근 규칙으로 걸러진다)
 drop policy if exists "reports: 본인 것만 읽기" on public.reports;
 create policy "reports: 본인 것만 읽기" on public.reports
   for select to authenticated
   using (reporter_id = auth.uid());
 
 drop policy if exists "reports: 본인 이름으로 남의 글만 신고" on public.reports;
-create policy "reports: 본인 이름으로 남의 글만 신고" on public.reports
+drop policy if exists "reports: 본인 이름으로 남의 글·댓글만 신고" on public.reports;
+create policy "reports: 본인 이름으로 남의 글·댓글만 신고" on public.reports
   for insert to authenticated
   with check (
     reporter_id = auth.uid()
-    and private.listing_seller_id(listing_id) is distinct from auth.uid()
+    and (
+      (comment_id is null and private.listing_seller_id(listing_id) is distinct from auth.uid())
+      or (comment_id is not null and exists (
+        select 1 from public.comments c
+        where c.id = reports.comment_id
+          and c.listing_id = reports.listing_id
+          and c.author_id <> auth.uid()
+      ))
+    )
   );
 
 

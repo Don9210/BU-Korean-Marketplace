@@ -3,8 +3,10 @@ import {
   COMMENT_MAX_LENGTH, addComment, lastActivity, loadThreads, type CommentThread,
 } from '../lib/comments'
 import type { Person } from '../lib/deals'
+import { loadReportedCommentIds } from '../lib/reports'
 import type { Comment, Listing } from '../lib/types'
 import Button from './Button'
+import ReportForm from './ReportForm'
 
 interface Props {
   listing: Listing
@@ -36,6 +38,18 @@ export default function SecretComments({ listing, userId }: Props) {
   const [reload, setReload] = useState(0)
   /** 내가 댓글을 보낼 때마다 1씩 늘린다. 보내기 전에 출발한 자동 확인 결과는 낡았으므로 버린다. */
   const sentCount = useRef(0)
+  // 내가 이미 신고한 댓글들. null = 불러오지 못함 (DB 에 신고 표가 아직 없을 때 포함) → 신고 버튼을 숨긴다
+  const [reportedIds, setReportedIds] = useState<Set<string> | null>(null)
+  /** 지금 신고 칸이 펼쳐져 있는 댓글 */
+  const [reportingId, setReportingId] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void loadReportedCommentIds(listing.id, userId).then((ids) => {
+      if (active) setReportedIds(ids)
+    }).catch(() => { /* 신고 버튼만 숨긴다. 댓글 보기에는 지장이 없다. */ })
+    return () => { active = false }
+  }, [listing.id, userId])
 
   useEffect(() => {
     let active = true
@@ -161,6 +175,26 @@ export default function SecretComments({ listing, userId }: Props) {
                       }`}>
                         {comment.body}
                       </p>
+                      {/* 남이 쓴 댓글만 신고할 수 있다 */}
+                      {!mine && reportedIds && (
+                        reportedIds.has(comment.id) ? (
+                          <p className="mt-1 text-xs text-gray-500">신고한 댓글이에요. 운영자가 확인할게요.</p>
+                        ) : reportingId === comment.id ? (
+                          <div className="mt-2 w-full rounded-lg border border-gray-200 p-3">
+                            <ReportForm
+                              listingId={listing.id}
+                              userId={userId}
+                              commentId={comment.id}
+                              onDone={() => { setReportedIds((current) => new Set(current ?? []).add(comment.id)); setReportingId(null) }}
+                              onCancel={() => setReportingId(null)}
+                            />
+                          </div>
+                        ) : (
+                          <button type="button" onClick={() => setReportingId(comment.id)} className="min-h-8 px-1 text-xs text-gray-500 underline">
+                            신고
+                          </button>
+                        )
+                      )}
                     </li>
                   )
                 })}

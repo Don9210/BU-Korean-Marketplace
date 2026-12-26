@@ -45,7 +45,10 @@
 
 9. **숨기기** — 판매자가 상세 화면에서 "목록에서 숨기기"를 누르면 글이 홈 목록에서만 빠진다. 글·댓글·관심·거래 기록은 그대로이고, 주소를 아는 사람과 댓글 단 사람은 계속 열 수 있다(접근 규칙으로 막지 않는다). 내 활동의 내 판매 글에는 "숨김"으로 보이고, 같은 버튼으로 다시 보이게 한다. (2026-12-26 추가)
 
-10. **신고** — 남의 글 상세 화면 맨 아래 "이 글 신고하기" → 사유(사기 의심 / 금지 품목 / 부적절한 내용 / 기타) 선택 + 설명(선택, 300자). 한 사람이 한 글을 한 번만. 누가 신고했는지는 본인과 운영자만 본다. 서로 다른 3명이 신고하면 DB trigger 가 `listings.reported` 를 켜고, 그 글은 판매자와 구매자만 볼 수 있다. 운영자(팀원 3명)는 Supabase 대시보드에서 확인·되살리기·삭제한다(방법은 `schema.sql` 1-6). 관리자 화면, 사용자 신고, 차단, 신고 알림 메일은 아직 없다. 댓글 신고는 공개 댓글을 만들 때 함께 넣는다(공개 댓글에만 신고 버튼. 비밀댓글에는 없음). (2026-12-26 추가)
+10. **신고** — 글 신고와 댓글 신고. 사유(사기 의심 / 금지 품목 / 부적절한 내용 / 기타) 선택 + 설명(선택, 300자). 한 사람이 같은 글·같은 댓글을 한 번만. 누가 신고했는지는 본인과 운영자만 본다. (2026-12-26 추가)
+    - 글: 남의 글 상세 화면 맨 아래 "이 글 신고하기". 서로 다른 3명이 신고하면 DB trigger 가 `listings.reported` 를 켜고, 그 글은 판매자와 구매자만 볼 수 있다.
+    - 댓글: 남이 쓴 댓글 아래 "신고". 비밀댓글에도 있다. 자동으로 일어나는 일은 없고 운영자가 확인한다. 신고 당시 댓글 내용은 DB 가 `comment_body` 에 복사해 둔다. 공개 댓글을 만들면 같은 버튼을 그대로 쓴다.
+    - 운영자(팀원 3명)는 Supabase 대시보드에서 확인·되살리기·삭제한다(방법은 `schema.sql` 1-6). 관리자 화면, 사용자 신고, 차단, 신고 알림 메일은 아직 없다.
 
 ## 만들지 않는 기능 — 제안도 하지 마라
 
@@ -72,8 +75,8 @@ comments  (id uuid PK, listing_id → listings, author_id → profiles, parent_i
 ratings   (id uuid PK, listing_id → listings, rater_id → profiles, ratee_id → profiles,
            score int 1~5, created_at, unique(listing_id, rater_id))
 favorites (user_id → profiles, listing_id → listings, created_at, PK(user_id, listing_id))
-reports   (id uuid PK, listing_id → listings, reporter_id → profiles, reason, detail,
-           created_at, unique(listing_id, reporter_id))
+reports   (id uuid PK, listing_id → listings, reporter_id → profiles, comment_id null, comment_body null,
+           reason, detail, created_at, 같은 글·같은 댓글은 한 사람이 한 번만)
 ```
 
 RLS(접근 규칙)는 반드시 DB에 넣는다:
@@ -81,7 +84,7 @@ RLS(접근 규칙)는 반드시 DB에 넣는다:
 - `comments` 읽기는 그 글의 `seller_id` 본인, `author_id` 본인, 또는 답글인 경우 원 댓글(`parent_id`)의 작성자 본인만(구매자가 판매자의 답글을 볼 수 있어야 한다). 삽입은 본인 `author_id`로만. 답글 삽입은 그 글의 `seller_id` 또는 원 댓글 작성자만. 수정·삭제는 작성자만.
 - `listings` 수정·삭제는 `seller_id` 본인만. `buyer_confirmed_at`만 `buyer_id` 본인이 쓸 수 있다.
 - `ratings` 삽입은 `buyer_confirmed_at`이 있는 글에서, rater가 그 글의 seller 또는 buyer일 때만.
-- `reports` 읽기는 본인 `reporter_id` 것만, 삽입은 본인 이름으로 남의 글에만. 수정·삭제 없음.
+- `reports` 읽기는 본인 `reporter_id` 것만, 삽입은 본인 이름으로 남의 글 또는 내가 볼 수 있는 남의 댓글에만. 수정·삭제 없음.
 - `listings` 중 `reported` 가 켜진 글은 `seller_id`, `buyer_id` 본인만 읽는다.
 - `favorites` 읽기·삽입·삭제는 본인 `user_id` 것만. 내 글에는 삽입할 수 없다.
 - `profiles` 수정은 본인만. `completed_count`, `rating_avg`, `rating_count`는 trigger가 갱신한다. 화면 코드에서 직접 올리지 마라.
