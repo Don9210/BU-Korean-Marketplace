@@ -93,6 +93,17 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
     setError('')
   }
 
+  /** 사진을 옮긴다. to 는 옮겨 갈 자리(0 = 대표 사진). */
+  function movePhoto(from: number, to: number) {
+    setPhotos((current) => {
+      if (to < 0 || to >= current.length || from === to) return current
+      const next = [...current]
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
+      return next
+    })
+  }
+
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (locked || (id && !original)) return
@@ -146,11 +157,27 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
         <fieldset disabled={locked} className="space-y-5 disabled:opacity-70">
           <div>
             <label htmlFor="listing-photos" className="block text-sm font-semibold">사진 ({photos.length}/{MAX_IMAGES})</label>
-            <p id="photos-help" className="mt-1 text-xs text-gray-500">사진 1~{MAX_IMAGES}장을 추가해 주세요. 첫 사진이 대표 사진이에요.</p>
+            <p id="photos-help" className="mt-1 text-xs text-gray-500">사진 1~{MAX_IMAGES}장을 추가해 주세요. 첫 사진이 대표 사진이에요. 화살표로 순서를 바꿀 수 있어요.</p>
             <div className="mt-3 grid grid-cols-3 gap-2 md:grid-cols-5">
               {photos.map((photo, index) => (
                 <div key={photo.id}>
-                  <img src={photo.previewUrl} alt={`사진 ${index + 1}`} className="aspect-square w-full rounded-lg border border-gray-200 object-cover" />
+                  <div className="relative">
+                    <img src={photo.previewUrl} alt={`사진 ${index + 1}`} className="aspect-square w-full rounded-lg border border-gray-200 object-cover" />
+                    {index === 0 && <span className="absolute left-1 top-1 rounded bg-brand px-1.5 py-0.5 text-[11px] font-semibold text-white">대표</span>}
+                  </div>
+                  {/* 순서 바꾸기: 앞으로 · 뒤로. 맨 앞 사진이 대표 사진이 된다 */}
+                  <div className="mt-1 flex gap-1">
+                    <button type="button" onClick={() => movePhoto(index, index - 1)} disabled={index === 0}
+                      aria-label={`사진 ${index + 1} 앞으로 옮기기`}
+                      className="min-h-11 flex-1 rounded-lg border border-gray-300 bg-white text-sm text-gray-800 disabled:opacity-30">◀</button>
+                    <button type="button" onClick={() => movePhoto(index, index + 1)} disabled={index === photos.length - 1}
+                      aria-label={`사진 ${index + 1} 뒤로 옮기기`}
+                      className="min-h-11 flex-1 rounded-lg border border-gray-300 bg-white text-sm text-gray-800 disabled:opacity-30">▶</button>
+                  </div>
+                  {index > 0 && (
+                    <button type="button" onClick={() => movePhoto(index, 0)}
+                      className="min-h-11 w-full text-sm font-semibold text-brand underline">대표로</button>
+                  )}
                   <button type="button" onClick={() => removePhoto(photo)} aria-label={`사진 ${index + 1} 삭제`}
                     className="min-h-11 w-full text-sm text-red-700 underline">삭제</button>
                 </div>
