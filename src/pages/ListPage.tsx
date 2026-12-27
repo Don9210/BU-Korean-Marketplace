@@ -9,7 +9,7 @@ import { supabase } from '../lib/supabase'
 import type { Listing } from '../lib/types'
 
 // 화면 4 · 목록(홈) — 기능 3
-// 검색어·카테고리·정렬·판매중 필터는 주소창(예: /?q=책상&category=가구&sort=price&available=1)에 저장한다.
+// 검색어·카테고리·정렬·판매중 필터·가격 제안 필터는 주소창(예: /?q=책상&category=가구&sort=price&available=1&nego=1)에 저장한다.
 // 그래서 상세 화면에 갔다가 뒤로 와도 고른 조건이 그대로 남는다.
 
 type SortOption = 'latest' | 'price' | 'price-desc' | 'rating'
@@ -35,13 +35,15 @@ function escapeLike(text: string) {
 }
 
 /** 조건에 맞는 글을 DB 에서 가져온다. 누가 볼 수 있는지는 DB 접근 규칙(RLS)이 검사한다. */
-async function loadListings(category: Category | null, keyword: string, sort: SortOption, availableOnly: boolean) {
+async function loadListings(category: Category | null, keyword: string, sort: SortOption, availableOnly: boolean, negotiableOnly: boolean) {
   let query = sort === 'rating'
     ? supabase.from('listings').select('*, seller:profiles!seller_id(rating_avg)')
     : supabase.from('listings').select('*')
   if (category) query = query.eq('category', category)
   if (keyword) query = query.ilike('title', `%${escapeLike(keyword)}%`) // 제목에 검색어가 들어간 글
   if (availableOnly) query = query.eq('status', 'available')
+  // 가격 제안을 받는 글만. 무료 나눔은 제안할 가격이 없으므로 뺀다(목록의 "제안 가능" 표시와 같은 기준).
+  if (negotiableOnly) query = query.eq('negotiable', true).gt('price', 0)
   if (sort === 'price' || sort === 'price-desc') {
     query = query.order('price', { ascending: sort === 'price' })
   } else if (sort === 'rating') {
@@ -74,11 +76,12 @@ export default function ListPage() {
   const sortParam = searchParams.get('sort')
   const sort: SortOption = sortParam === 'price' || sortParam === 'price-desc' || sortParam === 'rating' ? sortParam : 'latest'
   const availableOnly = searchParams.get('available') === '1'
+  const negotiableOnly = searchParams.get('nego') === '1'
   const [retry, setRetry] = useState(0)
 
   // 마지막으로 받은 결과. key 는 "어떤 조건으로 받은 결과인지"를 적어 둔 것이다.
   // 조건이 바뀌면 key 가 달라지므로 새 결과가 올 때까지 자동으로 "불러오는 중"이 된다.
-  const requestKey = `${category ?? ''}|${q}|${sort}|${availableOnly}|${retry}`
+  const requestKey = `${category ?? ''}|${q}|${sort}|${availableOnly}|${negotiableOnly}|${retry}`
   const [result, setResult] = useState<{ key: string; listings: Listing[]; error: string } | null>(null)
   const loading = result?.key !== requestKey
   const listings = result?.listings ?? []
@@ -86,14 +89,14 @@ export default function ListPage() {
 
   useEffect(() => {
     let active = true // 화면을 떠났거나 조건이 바뀌었으면 늦게 온 결과는 버린다.
-    void loadListings(category, q, sort, availableOnly)
+    void loadListings(category, q, sort, availableOnly, negotiableOnly)
       .then((rows) => { if (active) setResult({ key: requestKey, listings: rows, error: '' }) })
       .catch(() => { if (active) setResult({ key: requestKey, listings: [], error: LOAD_ERROR }) })
     return () => { active = false }
-  }, [category, q, sort, availableOnly, requestKey])
+  }, [category, q, sort, availableOnly, negotiableOnly, requestKey])
 
   /** 주소창의 조건 하나를 바꾼다. 빈 값이면 지운다. (뒤로 가기 기록은 쌓지 않는다) */
-  function updateParam(name: 'q' | 'category' | 'sort' | 'available', value: string) {
+  function updateParam(name: 'q' | 'category' | 'sort' | 'available' | 'nego', value: string) {
     setSearchParams((current) => {
       const next = new URLSearchParams(current)
       if (value) next.set(name, value)
@@ -151,23 +154,34 @@ export default function ListPage() {
         })}
       </div>
 
-      {/* 판매중 필터 + 정렬 */}
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
-          <input
-            type="checkbox"
-            checked={availableOnly}
-            onChange={(event) => updateParam('available', event.target.checked ? '1' : '')}
-            className="h-4 w-4 accent-brand"
-          />
-          판매중만 보기
-        </label>
+      {/* 판매중 필터 + 가격 제안 필터 + 정렬. 좁은 폰에서는 정렬이 아랫줄로 내려간다 */}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
+        <div className="flex flex-wrap items-center gap-x-3">
+          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={availableOnly}
+              onChange={(event) => updateParam('available', event.target.checked ? '1' : '')}
+              className="h-4 w-4 accent-brand"
+            />
+            판매중만 보기
+          </label>
+          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={negotiableOnly}
+              onChange={(event) => updateParam('nego', event.target.checked ? '1' : '')}
+              className="h-4 w-4 accent-brand"
+            />
+            제안 가능만
+          </label>
+        </div>
         <label htmlFor="listing-sort" className="sr-only">정렬</label>
         <select
           id="listing-sort"
           value={sort}
           onChange={(event) => updateParam('sort', event.target.value === 'latest' ? '' : event.target.value)}
-          className="min-h-11 rounded-lg border border-gray-300 bg-white px-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+          className="ml-auto min-h-11 rounded-lg border border-gray-300 bg-white px-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
         >
           {(['latest', 'price', 'price-desc', 'rating'] as const).map((option) => (
             <option key={option} value={option}>{SORT_LABELS[option]}</option>
@@ -196,7 +210,7 @@ export default function ListPage() {
           <Button onClick={() => setRetry((count) => count + 1)}>다시 시도</Button>
         </div>
       ) : !loading && listings.length === 0 ? (
-        q || category || availableOnly ? (
+        q || category || availableOnly || negotiableOnly ? (
           <div className="py-10 text-center">
             <p className="text-sm text-gray-600">조건에 맞는 물건이 없어요.</p>
             <button
