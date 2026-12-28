@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import ListingThumb from '../components/ListingThumb'
 import { Link, useSearchParams } from 'react-router-dom'
 import Button from '../components/Button'
 import {
@@ -248,10 +249,9 @@ function ListingCard({ listing }: { listing: Listing }) {
   return (
     <li>
       <Link to={`/listings/${listing.id}`} className={`flex gap-3 py-4 active:bg-gray-50 md:flex-col md:gap-2 md:py-0 ${done ? 'opacity-60' : ''}`}>
-        <img
-          src={listing.image_urls[0]}
-          alt=""
-          loading="lazy"
+        <ListingThumb
+          url={listing.image_urls[0]}
+          lazy
           className={`h-24 w-24 shrink-0 rounded-xl border border-gray-100 bg-gray-100 object-cover md:aspect-square md:h-auto md:w-full ${done ? 'grayscale' : ''}`}
         />
         <div className="min-w-0 flex-1">

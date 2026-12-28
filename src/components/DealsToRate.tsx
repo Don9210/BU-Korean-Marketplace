@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import ListingThumb from './ListingThumb'
 import { useAuth } from '../lib/auth-context'
 import { loadDealsToRate, submitRating, type DealToRate } from '../lib/ratings'
 import Button from './Button'
@@ -92,7 +93,7 @@ export default function DealsToRate({ refreshKey = 0, id: sectionId, onCount }: 
             return (
               <li key={id} className="py-4">
                 <div className="flex items-center gap-3">
-                  <img src={deal.listing.image_urls[0]} alt="" className="h-16 w-16 rounded-xl object-cover" />
+                  <ListingThumb url={deal.listing.image_urls[0]} className="h-16 w-16 rounded-xl object-cover" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold">{deal.listing.title}</p>
                     <p className="mt-1 text-xs text-gray-600">{deal.partnerRole}: {name}</p>

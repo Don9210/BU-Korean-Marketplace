@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import ListingThumb from './ListingThumb'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth-context'
 import { formatPrice } from '../lib/constants'
@@ -91,7 +92,7 @@ export default function DealsToConfirm({ onConfirmed, id, onCount }: Props) {
           {deals.map((deal) => (
             <li key={deal.id} className="py-4">
               <Link to={`/listings/${deal.id}`} className="flex items-center gap-3">
-                <img src={deal.image_urls[0]} alt="" className="h-16 w-16 rounded-xl object-cover" />
+                <ListingThumb url={deal.image_urls[0]} className="h-16 w-16 rounded-xl object-cover" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{deal.title}</p>
                   <p className="mt-1 text-sm">{formatPrice(deal.price)}</p>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import ListingThumb from './ListingThumb'
 import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../lib/auth-context'
 import { STATUS_LABELS, formatPrice } from '../lib/constants'
@@ -69,7 +70,7 @@ export default function MyListings({ id, onCount }: Props) {
                 to={`/listings/${listing.id}`}
                 className={`flex min-w-0 flex-1 items-center gap-3 py-4 ${listing.status === 'completed' ? 'opacity-60' : ''}`}
               >
-                <img src={listing.image_urls[0]} alt="" className="h-16 w-16 rounded-xl object-cover" />
+                <ListingThumb url={listing.image_urls[0]} className="h-16 w-16 rounded-xl object-cover" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{listing.title}</p>
                   <p className="mt-1 text-sm">
