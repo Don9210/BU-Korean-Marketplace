@@ -1,5 +1,5 @@
 import { CATEGORIES, PLACES, MAX_IMAGES, PLACE_DETAIL_MAX, type Category, type Place } from './constants'
-import { LISTING_IMAGE_BUCKET, ownedImagePath, removeListingImages } from './listing-images'
+import { LISTING_IMAGE_BUCKET, makeListingThumbnail, ownedImagePath, removeListingImages, thumbnailOf } from './listing-images'
 import { supabase } from './supabase'
 import type { Listing } from './types'
 
@@ -132,6 +132,11 @@ export async function saveListing({ id, userId, original, draft, photos }: {
           .upload(path, photo.file, { contentType: 'image/jpeg', upsert: false })
         if (error) throw error
         uploadedPaths.push(path)
+        // 목록용 작은 사진도 같이 올린다. 실패해도 글은 저장한다 (목록이 원본을 대신 보여 준다).
+        try {
+          await supabase.storage.from(LISTING_IMAGE_BUCKET)
+            .upload(thumbnailOf(path), await makeListingThumbnail(photo.file), { contentType: 'image/jpeg', upsert: false })
+        } catch { /* 작은 사진 없이 진행 */ }
         imageUrls.push(supabase.storage.from(LISTING_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl)
       } else {
         throw new Error('사진을 다시 선택해 주세요.')
