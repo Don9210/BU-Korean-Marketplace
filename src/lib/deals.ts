@@ -37,17 +37,24 @@ export async function loadBuyerCandidates(listing: Listing): Promise<Person[]> {
   return [...people.values()]
 }
 
-/** 판매자: 판매중 ↔ 예약중으로 바꾼다. (거래완료는 completeDeal 을 쓴다) */
+/**
+ * 판매자: 판매중 또는 예약중으로 바꾼다. (거래완료는 completeDeal 을 쓴다)
+ * 예약중일 때는 예약 상대(reservedFor)를 고를 수 있다. 고르지 않으면 null. 판매중으로 바꾸면 항상 비운다.
+ * 예약 상대는 buyer_id 칸에 저장한다. 댓글 단 사람인지는 DB 가 검사한다.
+ */
 export async function setListingStatus(
-  listing: Listing, userId: string, status: 'available' | 'reserved',
+  listing: Listing, userId: string, status: 'available' | 'reserved', reservedFor: string | null = null,
 ): Promise<Listing> {
-  const { data, error } = await supabase.from('listings').update({ status })
+  const buyerId = status === 'reserved' ? reservedFor : null
+  const { data, error } = await supabase.from('listings').update({ status, buyer_id: buyerId })
     .eq('id', listing.id).eq('seller_id', userId).select('*').maybeSingle()
   if (error) throw friendlyError(error, '상태를 바꾸지 못했어요. 다시 시도해 주세요.')
   const saved = data as Listing | null
   if (!saved) throw new Error('내 글만 상태를 바꿀 수 있어요.')
   // 구매자가 이미 확인한 거래는 DB 가 상태를 그대로 둔다.
   if (saved.status !== status) throw new Error('구매자가 확인한 거래는 상태를 바꿀 수 없어요.')
+  // DB 에 예약 상대 규칙이 아직 없으면(예전 schema.sql) 상대가 조용히 지워진다. 그 경우를 알려 준다.
+  if (buyerId && saved.buyer_id !== buyerId) throw new Error('예약 상대를 저장하지 못했어요. 예약중으로만 바뀌었어요.')
   return saved
 }
 
