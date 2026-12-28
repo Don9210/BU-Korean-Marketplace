@@ -183,6 +183,24 @@ create table if not exists public.reports (
 create unique index if not exists reports_once_per_listing_idx on public.reports (listing_id, reporter_id) where comment_id is null;
 create unique index if not exists reports_once_per_comment_idx on public.reports (comment_id, reporter_id) where comment_id is not null;
 
+-- 1-7. feedback: 사용자 의견 (2026-12-28)
+--   앱을 쓰면서 불편한 점, 있었으면 하는 기능을 운영자에게 보낸다. "내 활동" 맨 아래의 "의견 보내기"
+--   보내기만 할 수 있다. 화면에서는 읽지 않는다 (다른 사람의 의견은 물론 내가 보낸 것도 다시 보여 주지 않는다)
+--   한 사람이 하루(24시간)에 10개까지 (4-6 trigger 가 검사)
+--   운영자가 하는 일 (Supabase 대시보드 → Table Editor → feedback):
+--     · 최신 의견부터 보려면 created_at 을 내림차순으로 정렬한다
+--     · 누가 보냈는지는 user_id 로 profiles 에서 찾는다
+create table if not exists public.feedback (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references public.profiles (id) on delete cascade,
+  kind       text not null,
+  body       text not null,
+  created_at timestamptz not null default now(),
+  constraint feedback_kind check (kind in ('불편한 점', '있었으면 하는 기능', '기타')),
+  constraint feedback_body_length check (char_length(btrim(body)) between 1 and 1000)
+);
+create index if not exists feedback_created_at_idx on public.feedback (created_at desc);
+
 -- 자주 찾는 기준에 색인(index)을 달아 목록이 빨리 뜨게 한다
 create index if not exists listings_created_at_idx on public.listings (created_at desc);
 create index if not exists listings_seller_id_idx  on public.listings (seller_id);
@@ -547,6 +565,28 @@ create trigger hide_reported_listing
   after insert on public.reports
   for each row execute function private.hide_reported_listing();
 
+-- 4-6. feedback: 한 사람이 하루(24시간)에 10개까지만 보낼 수 있다 (도배 방지)
+create or replace function private.limit_feedback()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if (select count(*) from public.feedback f
+      where f.user_id = new.user_id and f.created_at > now() - interval '24 hours') >= 10 then
+    raise exception '의견은 하루에 10개까지 보낼 수 있습니다.';
+  end if;
+  new.created_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists limit_feedback on public.feedback;
+create trigger limit_feedback
+  before insert on public.feedback
+  for each row execute function private.limit_feedback();
+
 
 -- ---------------------------------------------------------------------
 -- 5. 접근 규칙 (RLS)
@@ -558,10 +598,11 @@ alter table public.comments enable row level security;
 alter table public.ratings  enable row level security;
 alter table public.favorites enable row level security;
 alter table public.reports   enable row level security;
+alter table public.feedback  enable row level security;
 
 -- 권한(grant): "이 역할이 이 표에 어떤 동작을 시도할 수 있는가". 규칙(policy)보다 먼저 검사된다.
 -- 먼저 전부 거두고, 필요한 것만 다시 준다. (프로젝트 기본 설정이 무엇이든 결과가 같아진다)
-revoke all on public.profiles, public.listings, public.comments, public.ratings, public.favorites, public.reports from anon, authenticated;
+revoke all on public.profiles, public.listings, public.comments, public.ratings, public.favorites, public.reports, public.feedback from anon, authenticated;
 
 -- profiles 는 이메일(email) 칸만 빼고 읽게 한다. 이메일은 다른 가입자에게 보이면 안 된다.
 -- 내 이메일은 화면이 로그인 정보에서 가져오고, 알림 메일을 보내는 서버 함수는 관리자 역할로 읽는다.
@@ -583,8 +624,10 @@ grant select, insert, delete on public.favorites to authenticated;
 
 grant select, insert         on public.reports   to authenticated;
 
+grant insert                 on public.feedback  to authenticated;  -- 읽기 권한은 주지 않는다
+
 -- 서버 함수(Edge Function, 댓글 알림 메일)는 관리자 역할로 모든 표를 쓴다
-grant all on public.profiles, public.listings, public.comments, public.ratings, public.favorites, public.reports to service_role;
+grant all on public.profiles, public.listings, public.comments, public.ratings, public.favorites, public.reports, public.feedback to service_role;
 
 -- 5-1. profiles
 --   읽기: 로그인 사용자 누구나 (이메일 칸 제외, 위 grant 참고) / 수정: 본인의 닉네임만
@@ -738,6 +781,13 @@ create policy "reports: 본인 이름으로 남의 글·댓글만 신고" on pub
       ))
     )
   );
+
+-- 5-7. feedback (사용자 의견)
+--   쓰기: 본인 이름으로만. 읽기·수정·삭제 규칙은 없다 (운영자는 대시보드에서 본다)
+drop policy if exists "feedback: 본인 이름으로 보내기" on public.feedback;
+create policy "feedback: 본인 이름으로 보내기" on public.feedback
+  for insert to authenticated
+  with check (user_id = auth.uid());
 
 
 -- ---------------------------------------------------------------------
