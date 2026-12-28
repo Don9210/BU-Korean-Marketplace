@@ -53,9 +53,9 @@
 11. **평가 유도** — 평가는 여전히 선택이고 막지 않는다. 대신 눈에 띄게 한다: (1) 상세 화면에서 거래가 확정되면 그 자리에 별점 칸이 뜬다("나중에"로 접을 수 있음, 판매자에게도 보임). (2) 내 활동에서 거래를 확인하면 평가할 거래로 내려간다. (3) 평가할 거래가 남아 있으면 내 활동 맨 위에 "평가를 기다리는 거래가 N건 있어요"가 계속 보인다. (4) 메뉴 "내 활동"에 확인할 거래 + 평가할 거래 개수가 빨간 숫자로 붙는다. 독촉 알림(메일·푸시)은 없다. (2026-12-26 추가)
 12. **금지 품목·안전 안내** — 글 등록·수정 화면 위에 "올릴 수 없는 물건(술, 약, 가품)"과 "먼저 돈을 보내 달라는 요청 주의" 문구. 문구만 있고 자동으로 막지는 않는다. (2026-12-26 추가)
 
-13. **예약 게시 · 끌어올리기** — 둘 다 `listings.published_at`(공개 시각) 하나로 한다. 홈 목록의 최신순은 이 시각 기준이다. (2026-12-26 추가)
-    - 예약 게시: 글을 등록할 때 "지금 올리기 / 예약하기"를 고른다. 예약한 시각까지는 판매자만 볼 수 있고(DB 접근 규칙), 시각이 되면 저절로 목록에 나온다. 그 전에는 수정 화면에서 시각을 바꾸거나 지금 공개할 수 있다. 60일 뒤까지. 예약 시각은 **보스턴 시간**으로 입력하고 보여 준다(한국에서 접속해도 보스턴 시각. 서머타임 자동 반영).
-    - 끌어올리기: 판매자가 상세 화면에서 누르면 공개 시각이 지금으로 바뀌어 목록 맨 위로 간다. **3일에 한 번, 판매중인 글만, 횟수 제한 없음.** 검사와 시각은 DB trigger 가 한다. 끌어올린 횟수는 세지 않고 보여 주지도 않는다.
+13. **거래 가능 날짜 · 끌어올리기** (2026-12-26 추가, 2026-12-28 예약 게시를 거래 가능 날짜로 바꿈)
+    - 거래 가능 날짜: 글 등록·수정에서 선택으로 날짜를 고른다(`listings.available_from`). 글은 바로 모두에게 보이고 댓글도 달 수 있으며, 목록·상세에 "○월 ○일부터 거래 가능"만 표시한다(이사·귀국 날짜에 맞춰 미리 구매자를 구하는 용도). 비우면 지금 바로 거래 가능. 내일부터 60일 뒤까지, **보스턴 날짜** 기준. 날짜가 되면 표시가 저절로 사라진다. 정한 시각까지 글을 숨겨 두는 예약 게시는 없다.
+    - 끌어올리기: 판매자가 상세 화면에서 누르면 공개 시각(`listings.published_at`)이 지금으로 바뀌어 목록 맨 위로 간다. 홈 목록의 최신순은 이 시각 기준이다. **3일에 한 번, 판매중인 글만, 횟수 제한 없음.** 검사와 시각은 DB trigger 가 한다. 끌어올린 횟수는 세지 않고 보여 주지도 않는다.
 
 ## 만들지 않는 기능 — 제안도 하지 마라
 
@@ -76,7 +76,7 @@ profiles  (id uuid PK → auth.users, email, nickname unique, rating_avg numeric
            rating_count int default 0, completed_count int default 0, created_at)
 listings  (id uuid PK, seller_id → profiles, title, price int, negotiable bool default false, category, place, description,
            image_urls text[], status default 'available', buyer_id → profiles null,
-           seller_completed_at null, buyer_confirmed_at null, reported bool default false, hidden bool default false, published_at default now(), created_at)
+           seller_completed_at null, buyer_confirmed_at null, reported bool default false, hidden bool default false, published_at default now(), available_from date null, created_at)
 comments  (id uuid PK, listing_id → listings, author_id → profiles, parent_id → comments null,
            body, is_secret bool default true, created_at)
 ratings   (id uuid PK, listing_id → listings, rater_id → profiles, ratee_id → profiles,
@@ -92,7 +92,7 @@ RLS(접근 규칙)는 반드시 DB에 넣는다:
 - `listings` 수정·삭제는 `seller_id` 본인만. `buyer_confirmed_at`만 `buyer_id` 본인이 쓸 수 있다.
 - `ratings` 삽입은 `buyer_confirmed_at`이 있는 글에서, rater가 그 글의 seller 또는 buyer일 때만.
 - `reports` 읽기는 본인 `reporter_id` 것만, 삽입은 본인 이름으로 남의 글 또는 내가 볼 수 있는 남의 댓글에만. 수정·삭제 없음.
-- `listings` 중 `reported` 가 켜진 글과 `published_at` 이 아직 미래인 예약 글은 `seller_id`, `buyer_id` 본인만 읽는다.
+- `listings` 중 `reported` 가 켜진 글은 `seller_id`, `buyer_id` 본인만 읽는다.
 - `favorites` 읽기·삽입·삭제는 본인 `user_id` 것만. 내 글에는 삽입할 수 없다.
 - `profiles` 수정은 본인만. `completed_count`, `rating_avg`, `rating_count`는 trigger가 갱신한다. 화면 코드에서 직접 올리지 마라.
 - `auth.users` 생성 시 이메일이 `@bu.edu`로 끝나지 않으면 거부.

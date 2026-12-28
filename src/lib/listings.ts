@@ -6,17 +6,12 @@ import type { Listing } from './types'
 const DAY_MS = 24 * 60 * 60 * 1000
 /** 끌어올리기 간격(일). DB(4-1 trigger)도 같은 값으로 검사한다 */
 export const BUMP_INTERVAL_DAYS = 3
-/** 예약은 며칠 뒤까지 할 수 있는지. DB 도 같은 값으로 검사한다 */
-export const SCHEDULE_MAX_DAYS = 60
+/** 거래 가능 날짜는 며칠 뒤까지 고를 수 있는지. DB 도 같은 값으로 검사한다 */
+export const AVAILABLE_FROM_MAX_DAYS = 60
 
 /** 공개 시각(숫자). DB 에 공개 시각 칸이 아직 없으면 등록 시각을 쓴다 */
 export function publishedTime(listing: Listing): number {
   return Date.parse(listing.published_at ?? listing.created_at)
-}
-
-/** 아직 공개 전인 예약 글인지 */
-export function isScheduled(listing: Listing): boolean {
-  return publishedTime(listing) > Date.now()
 }
 
 /** 다시 끌어올릴 수 있게 되는 시각(숫자). 이미 지났으면 지금 끌어올릴 수 있다 */
@@ -24,28 +19,24 @@ export function nextBumpTime(listing: Listing): number {
   return publishedTime(listing) + BUMP_INTERVAL_DAYS * DAY_MS
 }
 
-// 예약·끌어올리기 시각은 전부 보스턴 시간으로 입력하고 보여 준다.
-// 직거래가 보스턴에서 이루어지므로, 한국에 있는 동안 예약해도 보스턴 시각으로 맞춘다. (서머타임은 자동 반영)
+// 끌어올리기 시각과 거래 가능 날짜는 전부 보스턴 시간으로 보여 준다.
+// 직거래가 보스턴에서 이루어지므로, 한국에 있는 동안 글을 써도 보스턴 날짜로 맞춘다. (서머타임은 자동 반영)
 const BOSTON_TIME_ZONE = 'America/New_York'
-const BOSTON_PARTS = new Intl.DateTimeFormat('en-US', {
-  timeZone: BOSTON_TIME_ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-})
 
-/** 시각을 날짜·시간 입력칸(datetime-local) 값 'YYYY-MM-DDTHH:mm' 으로 바꾼다. 보스턴 시간 기준 */
-export function toDateTimeInput(time: number | string): string {
-  const parts: Record<string, string> = {}
-  for (const part of BOSTON_PARTS.formatToParts(new Date(time))) parts[part.type] = part.value
-  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
+/** 보스턴의 날짜 'YYYY-MM-DD'. 며칠 뒤(days)의 날짜도 구할 수 있다 */
+export function bostonDate(days = 0, time = Date.now()): string {
+  // en-CA 는 날짜를 'YYYY-MM-DD' 로 적는다
+  const today = new Date(time).toLocaleDateString('en-CA', { timeZone: BOSTON_TIME_ZONE })
+  if (!days) return today
+  return new Date(Date.parse(`${today}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10)
 }
 
-/** 날짜·시간 입력칸 값(보스턴 시간)을 실제 시각(숫자)으로 바꾼다. 잘못된 값이면 NaN */
-export function fromDateTimeInput(text: string): number {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return Number.NaN
-  // 입력한 숫자를 일단 UTC 로 읽고, 그 시각이 보스턴에서 몇 시로 보이는지와의 차이만큼 옮긴다. (두 번 하면 서머타임 경계도 맞는다)
-  const wall = Date.parse(`${text.slice(0, 16)}:00Z`)
-  let time = wall
-  for (let i = 0; i < 2; i += 1) time += wall - Date.parse(`${toDateTimeInput(time)}:00Z`)
-  return time
+/** 아직 오지 않은 거래 가능 날짜를 "1월 10일"로. 날짜가 없거나 오늘·지난 날짜면 null (지금 거래 가능) */
+export function availableFromLabel(listing: Listing): string | null {
+  const date = listing.available_from
+  if (!date || date <= bostonDate()) return null
+  const [, month, day] = date.split('-')
+  return `${Number(month)}월 ${Number(day)}일`
 }
 
 /** "1월 10일 오후 3:00" (보스턴 시간) */
@@ -60,8 +51,8 @@ export interface ListingDraft {
   priceKrw: string
   /** "가격 제안 받아요" 체크. 무료 나눔이면 저장할 때 꺼진다 */
   negotiable: boolean
-  /** 예약 게시 시각(입력칸 값, 보스턴 시간 'YYYY-MM-DDTHH:mm'). 비우면 지금 바로 올린다 */
-  publishAt: string
+  /** 거래 가능 날짜(입력칸 값 'YYYY-MM-DD', 보스턴 날짜). 비우면 지금 바로 거래 가능 */
+  availableFrom: string
   category: Category | ''
   place: Place | ''
   /** 장소가 '기타'일 때 직접 적는 곳. 다른 장소를 고르면 저장하지 않는다 */
@@ -103,11 +94,9 @@ export function validateListing(draft: ListingDraft, photoCount: number): string
     if (detailLength > PLACE_DETAIL_MAX) return `거래 장소는 ${PLACE_DETAIL_MAX}자 이하로 적어 주세요.`
   }
   if (Array.from(draft.description).length > 2000) return '설명은 2,000자 이하로 입력해 주세요.'
-  if (draft.publishAt) {
-    const time = fromDateTimeInput(draft.publishAt)
-    if (Number.isNaN(time)) return '예약 시각을 다시 선택해 주세요.'
-    if (time <= Date.now()) return '예약 시각은 지금보다 뒤여야 해요.'
-    if (time > Date.now() + SCHEDULE_MAX_DAYS * DAY_MS) return `예약은 ${SCHEDULE_MAX_DAYS}일 뒤까지만 할 수 있어요.`
+  if (draft.availableFrom) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.availableFrom)) return '거래 가능 날짜를 다시 선택해 주세요.'
+    if (draft.availableFrom > bostonDate(AVAILABLE_FROM_MAX_DAYS)) return `거래 가능 날짜는 ${AVAILABLE_FROM_MAX_DAYS}일 뒤까지만 고를 수 있어요.`
   }
   return null
 }
@@ -159,16 +148,14 @@ export async function saveListing({ id, userId, original, draft, photos }: {
     negotiable: draft.negotiable && Number(draft.price) > 0, category: draft.category,
     place: draft.place, place_detail: draft.place === '기타' ? draft.placeDetail.trim() : null, description: draft.description.trim(), image_urls: imageUrls,
   }
-  // 공개 시각은 새 글과 아직 공개 전인 예약 글에서만 보낸다. (이미 공개된 글의 공개 시각을 바꾸는 것은 끌어올리기뿐)
-  const wasScheduled = original ? isScheduled(original) : false
-  const publish: { published_at?: string } = {}
-  if (!original || wasScheduled) {
-    if (draft.publishAt) publish.published_at = new Date(fromDateTimeInput(draft.publishAt)).toISOString()
-    else if (wasScheduled) publish.published_at = new Date().toISOString() // 예약을 풀고 지금 공개
-  }
+  // 거래 가능 날짜: 오늘이거나 지난 날짜는 "지금 거래 가능"이므로 비운다.
+  // 날짜를 고르지 않았고 원래도 없던 글이면 이 칸을 보내지 않는다. (DB 에 칸이 아직 없어도 저장되게)
+  const availableFrom = draft.availableFrom > bostonDate() ? draft.availableFrom : null
+  const available: { available_from?: string | null } = {}
+  if (availableFrom || original?.available_from) available.available_from = availableFrom
   const query = original
-    ? supabase.from('listings').update({ ...values, ...publish }).eq('id', id).eq('seller_id', userId)
-    : supabase.from('listings').insert({ ...values, ...publish, id, seller_id: userId })
+    ? supabase.from('listings').update({ ...values, ...available }).eq('id', id).eq('seller_id', userId)
+    : supabase.from('listings').insert({ ...values, ...available, id, seller_id: userId })
   const { data, error } = await query.select('*').single()
   let saved = data as Listing | null
 
