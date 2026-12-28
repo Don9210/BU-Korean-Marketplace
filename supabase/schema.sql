@@ -112,7 +112,7 @@ create index if not exists listings_published_at_idx on public.listings (publish
 
 --   2026-12-28: 예약 게시(정한 시각까지 판매자만 보는 글)를 없애고 거래 가능 날짜(available_from)로 바꿈
 --     · 글은 바로 모두에게 보이고, "○월 ○일부터 거래 가능"만 표시한다. 미리 구매자를 구할 수 있다
---     · 날짜는 보스턴 날짜. 오늘이거나 지난 날짜는 비운다. 60일 뒤까지 (4-1 trigger 가 검사)
+--     · 날짜는 보스턴 날짜. 오늘이거나 지난 날짜는 비운다. 120일 뒤까지 (4-1 trigger 가 검사)
 --     · 아직 공개 전이던 예약 글은 지금 공개하고, 예약 시각의 날짜를 거래 가능 날짜로 옮긴다
 alter table public.listings add column if not exists available_from date;
 update public.listings
@@ -299,12 +299,12 @@ begin
     new.reported            := false;
     -- 공개 시각은 항상 지금이다 (나중에 공개되는 예약 게시는 없다)
     new.published_at := now();
-    -- 거래 가능 날짜: 오늘이거나 지난 날짜는 비운다. 60일 뒤까지
+    -- 거래 가능 날짜: 오늘이거나 지난 날짜는 비운다. 120일 뒤까지
     if new.available_from is not null then
       if new.available_from <= today then
         new.available_from := null;
-      elsif new.available_from > today + 60 then
-        raise exception '거래 가능 날짜는 60일 뒤까지만 고를 수 있습니다.';
+      elsif new.available_from > today + 120 then
+        raise exception '거래 가능 날짜는 120일 뒤까지만 고를 수 있습니다.';
       end if;
     end if;
     return new;
@@ -345,12 +345,12 @@ begin
       new.published_at := now();
     end if;
 
-    -- 거래 가능 날짜를 바꾸는 경우: 오늘이거나 지난 날짜는 비운다. 60일 뒤까지
+    -- 거래 가능 날짜를 바꾸는 경우: 오늘이거나 지난 날짜는 비운다. 120일 뒤까지
     if new.available_from is distinct from old.available_from and new.available_from is not null then
       if new.available_from <= today then
         new.available_from := null;
-      elsif new.available_from > today + 60 then
-        raise exception '거래 가능 날짜는 60일 뒤까지만 고를 수 있습니다.';
+      elsif new.available_from > today + 120 then
+        raise exception '거래 가능 날짜는 120일 뒤까지만 고를 수 있습니다.';
       end if;
     end if;
 

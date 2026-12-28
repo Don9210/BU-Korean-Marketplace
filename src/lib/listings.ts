@@ -7,7 +7,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** 끌어올리기 간격(일). DB(4-1 trigger)도 같은 값으로 검사한다 */
 export const BUMP_INTERVAL_DAYS = 3
 /** 거래 가능 날짜는 며칠 뒤까지 고를 수 있는지. DB 도 같은 값으로 검사한다 */
-export const AVAILABLE_FROM_MAX_DAYS = 60
+export const AVAILABLE_FROM_MAX_DAYS = 120
 
 /** 공개 시각(숫자). DB 에 공개 시각 칸이 아직 없으면 등록 시각을 쓴다 */
 export function publishedTime(listing: Listing): number {
