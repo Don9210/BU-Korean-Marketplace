@@ -1,5 +1,10 @@
-import { Link, NavLink, Outlet } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useAuth } from '../lib/auth-context'
+import { DEALS_CHANGED_EVENT } from '../lib/deals'
+import { countPendingDeals } from '../lib/ratings'
 import { IconHome, IconPlusCircle, IconUser } from './icons'
+import Credits from './Credits'
 import SetupBanner from './SetupBanner'
 import SignOutButton from './SignOutButton'
 
@@ -11,10 +16,50 @@ const TABS = [
 ]
 
 /**
+ * 내가 확인할 거래 + 평가할 거래의 개수. 메뉴의 "내 활동"에 숫자로 붙여, 들어가 보지 않아도 할 일이 보이게 한다.
+ * 화면을 옮길 때와 거래 확인·평가를 마쳤을 때 다시 센다. 세지 못하면 숫자를 붙이지 않는다.
+ */
+function usePendingCount() {
+  const { session } = useAuth()
+  const userId = session?.user.id
+  const { pathname } = useLocation()
+  const [count, setCount] = useState(0)
+
+  useEffect(() => {
+    if (!userId) return
+    let active = true
+    const load = () => {
+      void countPendingDeals(userId).then((value) => {
+        if (active) setCount(value)
+      }).catch(() => { /* 숫자만 안 보인다 */ })
+    }
+    load()
+    window.addEventListener(DEALS_CHANGED_EVENT, load)
+    return () => {
+      active = false
+      window.removeEventListener(DEALS_CHANGED_EVENT, load)
+    }
+  }, [userId, pathname])
+
+  return count
+}
+
+/** 메뉴 "내 활동"에 붙는 빨간 숫자 */
+function PendingBadge({ count }: { count: number }) {
+  if (count < 1) return null
+  return (
+    <span className="ml-1 inline-flex min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold leading-4 text-white">
+      <span className="sr-only">할 일 </span>{count > 9 ? '9+' : count}<span className="sr-only">개</span>
+    </span>
+  )
+}
+
+/**
  * 로그인 후 화면의 틀: 위 제목 줄 + 가운데 내용 + 메뉴.
  * 폰에서는 폰 너비 + 아래 메뉴, 넓은 화면(PC·태블릿, 768px 이상 = md:)에서는 넓은 너비 + 위 메뉴.
  */
 export default function AppLayout() {
+  const pending = usePendingCount()
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col bg-white md:max-w-5xl">
       <SetupBanner />
@@ -36,6 +81,7 @@ export default function AppLayout() {
             >
               <tab.Icon className="h-4 w-4" />
               {tab.label}
+              {tab.to === '/me' && <PendingBadge count={pending} />}
             </NavLink>
           ))}
         </nav>
@@ -51,8 +97,11 @@ export default function AppLayout() {
       </header>
 
       {/* 각 화면(pages/)이 이 자리에 들어온다 */}
-      <main className="flex-1 pb-20 md:pb-8">
-        <Outlet />
+      <main className="flex flex-1 flex-col pb-20 md:pb-8">
+        <div className="flex-1">
+          <Outlet />
+        </div>
+        <Credits />
       </main>
 
       {/* 폰용 아래 메뉴: 아이콘 + 글자 */}
@@ -69,7 +118,7 @@ export default function AppLayout() {
             }
           >
             <tab.Icon className="h-6 w-6" />
-            {tab.label}
+            <span>{tab.label}{tab.to === '/me' && <PendingBadge count={pending} />}</span>
           </NavLink>
         ))}
       </nav>

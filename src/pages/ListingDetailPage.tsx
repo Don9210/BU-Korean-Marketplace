@@ -2,10 +2,13 @@ import { useEffect, useRef, useState, type UIEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import Button from '../components/Button'
 import DealSection from '../components/DealSection'
+import FavoriteButton from '../components/FavoriteButton'
 import RatingSummary from '../components/RatingSummary'
+import ReportButton from '../components/ReportButton'
 import SecretComments from '../components/SecretComments'
 import { useAuth } from '../lib/auth-context'
 import { STATUS_LABELS, formatKrw, formatPrice, placeLabel, type ListingStatus } from '../lib/constants'
+import { BUMP_INTERVAL_DAYS, bumpListing, formatDateTime, isScheduled, nextBumpTime, setListingHidden } from '../lib/listings'
 import { supabase } from '../lib/supabase'
 import type { Listing, Profile } from '../lib/types'
 
@@ -114,6 +117,21 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
 
         <div className="min-w-0">
           <section className="p-4 md:pt-0">
+            {listing.reported && isSeller && (
+              <p role="status" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
+                신고가 여러 건 들어와 글이 내려갔어요. 다른 사람에게 보이지 않고, 운영자가 확인하고 있어요.
+              </p>
+            )}
+            {isSeller && isScheduled(listing) && (
+              <p role="status" className="mb-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">
+                예약된 글이에요. 보스턴 시간 {formatDateTime(listing.published_at)}에 공개돼요. 그 전에는 나만 볼 수 있어요. 시각은 “글 수정·삭제”에서 바꿀 수 있어요.
+              </p>
+            )}
+            {Boolean(listing.hidden) && (
+              <p role="status" className="mb-3 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700">
+                {isSeller ? '숨긴 글이에요. 홈 목록에 보이지 않아요. 이미 댓글을 단 사람, 거래 중인 구매자, 관심에 담은 사람은 여전히 볼 수 있어요.' : '판매자가 숨긴 글이에요.'}
+              </p>
+            )}
             <div className="flex items-center gap-2">
               <span className={`rounded px-1.5 py-0.5 text-xs font-semibold ${STATUS_BADGE[listing.status]}`}>
                 {STATUS_LABELS[listing.status]}
@@ -123,7 +141,17 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
               </span>
             </div>
             <h1 className="mt-2 break-words font-sans text-2xl font-bold tracking-tight text-gray-900">{listing.title}</h1>
-            <p className="mt-1 text-xl font-extrabold text-gray-900">{formatPrice(listing.price)}</p>
+            <div className="mt-1 flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xl font-extrabold text-gray-900">{formatPrice(listing.price)}</p>
+                {/* DB 에 칸이 아직 없을 때(값 없음)도 안전하게 넘어간다 */}
+                {Boolean(listing.negotiable) && listing.price > 0 && (
+                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-800">가격 제안 가능</span>
+                )}
+              </div>
+              {/* 관심(하트): 내 글에는 보이지 않는다 */}
+              {!isSeller && <FavoriteButton listingId={listing.id} userId={userId} />}
+            </div>
             {/* DB 에 원화 칸이 아직 없을 때(값 없음)도 안전하게 넘어간다 */}
             {Boolean(listing.price_krw) && listing.price_krw !== null && (
               <p className="mt-1 text-sm text-gray-700">원화로도 받아요 · <span className="font-semibold">{formatKrw(listing.price_krw)}</span></p>
@@ -142,6 +170,8 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
                 글 수정·삭제
               </Link>
             )}
+            {isSeller && <BumpButton listing={listing} userId={userId} onChanged={setListing} />}
+            {isSeller && <HideToggle listing={listing} userId={userId} onChanged={setListing} />}
           </section>
 
           <SellerCard seller={seller} isMe={isSeller} />
@@ -150,9 +180,98 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
           <DealSection listing={listing} onChanged={setListing} />
 
           <SecretComments listing={listing} userId={userId} />
+
+          {/* 신고: 내 글에는 보이지 않는다 */}
+          {!isSeller && <ReportButton listingId={listing.id} userId={userId} />}
         </div>
       </div>
     </article>
+  )
+}
+
+/** 판매자용: 끌어올리기. 판매중인 글을 3일에 한 번 목록 맨 위로 올린다. */
+function BumpButton({ listing, userId, onChanged }: { listing: Listing; userId: string; onChanged: (listing: Listing) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
+  // 화면을 연 시각. 이 시각을 기준으로 지금 끌어올릴 수 있는지 본다 (최종 검사는 DB 가 한다)
+  const [openedAt] = useState(() => Date.now())
+
+  // DB 에 공개 시각 칸이 아직 없거나, 판매중이 아니거나, 아직 공개 전인 예약 글이면 버튼을 두지 않는다
+  if (!listing.published_at || listing.status !== 'available' || isScheduled(listing)) return null
+  const next = nextBumpTime(listing)
+  const ready = next <= openedAt
+
+  async function bump() {
+    if (busy || !ready) return
+    setBusy(true)
+    setError('')
+    try {
+      onChanged(await bumpListing(listing, userId))
+      setDone(true)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '끌어올리지 못했어요. 다시 시도해 주세요.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => void bump()}
+        disabled={busy || !ready}
+        className="block min-h-11 w-full rounded-lg border border-gray-300 px-4 py-3 text-center text-base font-semibold text-gray-800 active:bg-gray-100 disabled:opacity-50"
+      >
+        {busy ? '끌어올리는 중…' : '끌어올리기'}
+      </button>
+      {done ? (
+        <p role="status" className="mt-1 text-xs text-green-700">목록 맨 위로 올렸어요. {formatDateTime(next)}(보스턴 시간)부터 다시 끌어올릴 수 있어요.</p>
+      ) : (
+        <p className="mt-1 text-xs text-gray-500">
+          {ready
+            ? `글을 목록 맨 위로 올려요. ${BUMP_INTERVAL_DAYS}일에 한 번 할 수 있어요.`
+            : `${formatDateTime(next)}(보스턴 시간)부터 다시 끌어올릴 수 있어요. (${BUMP_INTERVAL_DAYS}일에 한 번)`}
+        </p>
+      )}
+      {error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
+    </div>
+  )
+}
+
+/** 판매자용: 글을 지우지 않고 홈 목록에서만 내리거나 다시 올린다. */
+function HideToggle({ listing, userId, onChanged }: { listing: Listing; userId: string; onChanged: (listing: Listing) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const hidden = Boolean(listing.hidden)
+
+  async function toggle() {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      onChanged(await setListingHidden(listing, userId, !hidden))
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '다시 시도해 주세요.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => void toggle()}
+        disabled={busy}
+        className="block min-h-11 w-full rounded-lg border border-gray-300 px-4 py-3 text-center text-base font-semibold text-gray-800 active:bg-gray-100 disabled:opacity-60"
+      >
+        {busy ? '바꾸는 중…' : hidden ? '숨기기 해제 (목록에 다시 보이기)' : '목록에서 숨기기'}
+      </button>
+      {!hidden && <p className="mt-1 text-xs text-gray-500">글을 지우지 않고 홈 목록에서만 내려요. 이미 댓글을 단 사람, 거래 중인 구매자, 관심에 담은 사람은 여전히 볼 수 있어요.</p>}
+      {error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
+    </div>
   )
 }
 

@@ -2,15 +2,20 @@ import { loadPeople, type Person } from './deals'
 import { supabase } from './supabase'
 import type { Comment, Listing } from './types'
 
-// 기능 4 · 비밀댓글에 필요한 DB 요청 모음.
+// 기능 4 · 댓글(비밀댓글 + 공개 댓글)에 필요한 DB 요청 모음.
 // 누가 어떤 댓글을 볼 수 있는지는 DB 접근 규칙(RLS, supabase/schema.sql 5-3)이 정한다.
-//   · 그 글의 판매자: 그 글의 모든 댓글
-//   · 댓글 쓴 사람: 자기 댓글 + 그 아래 답글
-//   · 그 밖의 사람: 아무것도 안 보임
+//   · 공개 댓글과 그 답글: 로그인한 모두
+//   · 비밀댓글 — 그 글의 판매자: 그 글의 모든 댓글 / 댓글 쓴 사람: 자기 댓글 + 그 아래 답글 / 그 밖의 사람: 안 보임
 // 그래서 화면은 "이 글의 댓글 전부 주세요"라고만 요청하면 된다.
 
 export const COMMENT_MAX_LENGTH = 1000
-const COMMENT_COLUMNS = 'id, listing_id, author_id, parent_id, body, created_at'
+// 공개/비밀 칸(is_secret)이 DB 에 아직 없어도 동작하도록 칸 이름을 적지 않고 전부 받는다.
+const COMMENT_COLUMNS = '*'
+
+/** 공개 댓글인지. 칸이 없거나 true 면 비밀댓글이다 */
+export function isPublic(comment: Comment): boolean {
+  return comment.is_secret === false
+}
 
 /** 대화 하나 = 원 댓글 1개 + 그 아래 답글들. 판매자와 원 댓글 쓴 사람의 1:1 대화다. */
 export interface CommentThread {
@@ -52,9 +57,12 @@ export async function loadThreads(listingId: string): Promise<CommentData> {
   return { threads, people }
 }
 
-/** 댓글(parentId 없음) 또는 답글(parentId = 원 댓글 id)을 남긴다. 저장되면 DB 가 알림 메일을 보낸다. */
+/**
+ * 댓글(parentId 없음) 또는 답글(parentId = 원 댓글 id)을 남긴다. 저장되면 DB 가 알림 메일을 보낸다.
+ * secret = false 면 공개 댓글. 답글의 공개/비밀은 DB 가 원 댓글을 따라 정한다.
+ */
 export async function addComment(
-  listingId: string, userId: string, body: string, parentId: string | null = null,
+  listingId: string, userId: string, body: string, parentId: string | null = null, secret = true,
 ): Promise<Comment> {
   const text = body.trim()
   const length = Array.from(text).length
@@ -62,7 +70,8 @@ export async function addComment(
   if (length > COMMENT_MAX_LENGTH) throw new Error('댓글은 1,000자까지 쓸 수 있어요.')
 
   const { data, error } = await supabase.from('comments')
-    .insert({ listing_id: listingId, author_id: userId, parent_id: parentId, body: text })
+    // 비밀댓글은 DB 기본값이라 칸을 보내지 않는다. (칸이 아직 없는 DB 에서도 비밀댓글은 그대로 된다)
+    .insert({ listing_id: listingId, author_id: userId, parent_id: parentId, body: text, ...(parentId || secret ? {} : { is_secret: false }) })
     .select(COMMENT_COLUMNS).single()
   if (error) {
     if (error.code === 'P0001') throw new Error(error.message) // DB 가 보낸 한글 안내 (예: 답글의 답글 금지)

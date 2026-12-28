@@ -1,5 +1,5 @@
 -- =====================================================================
--- bu-market DB 설계도 (테이블 4개 + 접근 규칙(RLS) + trigger)
+-- bu-market DB 설계도 (테이블 6개 + 접근 규칙(RLS) + trigger)
 --
 -- 실행 방법: Supabase 대시보드 → SQL Editor → 이 파일 전체를 붙여 넣고 Run.
 -- 여러 번 실행해도 안전하다. (이미 있는 것은 건너뛰거나 새로 덮어쓴다)
@@ -20,7 +20,7 @@ grant usage on schema private to authenticated;
 
 
 -- ---------------------------------------------------------------------
--- 1. 테이블 4개
+-- 1. 테이블 6개
 -- ---------------------------------------------------------------------
 
 -- 1-1. profiles: 사용자 (가입하면 trigger 가 자동으로 한 줄 만든다)
@@ -46,6 +46,7 @@ create table if not exists public.listings (
   title               text not null,
   price               int  not null,           -- 달러 정수. 0 = 무료 나눔
   price_krw           int,                     -- 선택. "원화로도 받아요" 금액(원). 비우면 달러로만 거래
+  negotiable          boolean not null default false,  -- "가격 제안 받아요" 표시. 무료 나눔에는 켤 수 없다
   category            text not null,
   place               text not null,
   place_detail        text,                    -- 장소가 '기타'일 때 직접 적은 곳 (예: CAS 건물 앞). 그 밖에는 비운다
@@ -56,6 +57,8 @@ create table if not exists public.listings (
   seller_completed_at timestamptz,             -- 판매자가 "거래완료"를 누른 시각
   buyer_confirmed_at  timestamptz,             -- 구매자가 확인한 시각
   reported            boolean not null default false,
+  hidden              boolean not null default false,  -- 판매자가 숨긴 글. 홈 목록에만 안 나온다 (주소로는 열린다)
+  published_at        timestamptz not null default now(),  -- 공개 시각. 미래면 예약 글(그때까지 판매자만 본다). 끌어올리면 지금으로 바뀐다
   created_at          timestamptz not null default now(),
   constraint listings_title_length  check (char_length(btrim(title)) between 1 and 60),
   constraint listings_price_range   check (price >= 0),
@@ -88,6 +91,25 @@ alter table public.listings drop constraint if exists listings_place_detail;
 alter table public.listings add constraint listings_place_detail
   check (place_detail is null or (place = '기타' and char_length(btrim(place_detail)) between 1 and 30));
 
+--   2026-12-26: "가격 제안 받아요" 표시(negotiable) 추가. 예전 글은 모두 꺼짐. 무료 나눔(price = 0)에는 켤 수 없다
+alter table public.listings add column if not exists negotiable boolean not null default false;
+alter table public.listings drop constraint if exists listings_negotiable;
+alter table public.listings add constraint listings_negotiable
+  check (not negotiable or price > 0);
+
+--   2026-12-26: 숨기기(hidden) 추가. 글을 지우지 않고 홈 목록에서만 내린다. 예전 글은 모두 보이는 상태
+alter table public.listings add column if not exists hidden boolean not null default false;
+
+--   2026-12-26: 공개 시각(published_at) 추가 — 예약 게시와 끌어올리기에 쓴다. 홈 목록의 최신순은 이 시각 기준
+--     · 예약 게시: 미래 시각을 넣으면 그때까지 판매자만 볼 수 있다 (5-2)
+--     · 끌어올리기: 공개 시각을 지금으로 바꾼다. 3일에 한 번, 판매중인 글만 (4-1 trigger 가 검사)
+--     · 예전 글은 등록 시각(created_at)을 공개 시각으로 삼는다
+alter table public.listings add column if not exists published_at timestamptz;
+update public.listings set published_at = created_at where published_at is null;
+alter table public.listings alter column published_at set default now();
+alter table public.listings alter column published_at set not null;
+create index if not exists listings_published_at_idx on public.listings (published_at desc);
+
 -- 1-3. comments: 비밀댓글 (parent_id 가 비어 있으면 댓글, 있으면 그 댓글의 답글)
 create table if not exists public.comments (
   id         uuid primary key default gen_random_uuid(),
@@ -95,9 +117,14 @@ create table if not exists public.comments (
   author_id  uuid not null references public.profiles (id) on delete cascade,
   parent_id  uuid references public.comments (id) on delete cascade,
   body       text not null,
+  is_secret  boolean not null default true,   -- true = 비밀댓글(판매자와 당사자만), false = 공개 댓글(로그인한 모두)
   created_at timestamptz not null default now(),
   constraint comments_body_length check (char_length(btrim(body)) between 1 and 1000)
 );
+
+--   2026-12-26: 공개 댓글 추가. is_secret 이 false 면 로그인한 모두가 읽는다. 예전 댓글은 모두 비밀
+--     · 답글은 원 댓글을 따라간다 (4-3 trigger). 한번 쓴 댓글은 공개/비밀을 바꿀 수 없다 (수정 권한이 내용뿐)
+alter table public.comments add column if not exists is_secret boolean not null default true;
 
 -- 1-4. ratings: 평점 (거래 하나에서 한 사람이 한 번만)
 create table if not exists public.ratings (
@@ -111,6 +138,42 @@ create table if not exists public.ratings (
   constraint ratings_once_per_deal unique (listing_id, rater_id)
 );
 
+-- 1-5. favorites: 관심 (누가 어떤 글에 하트를 눌렀는지. 한 사람이 한 글에 한 번만) (2026-12-26)
+--   글이나 사용자가 지워지면 관심도 함께 지워진다
+create table if not exists public.favorites (
+  user_id    uuid not null references public.profiles (id) on delete cascade,
+  listing_id uuid not null references public.listings (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, listing_id)
+);
+
+-- 1-6. reports: 신고 (2026-12-26)
+--   글 신고(comment_id 비어 있음)와 댓글 신고(comment_id 있음) 두 가지. 한 사람이 같은 글·같은 댓글을 한 번만
+--   글 신고: 서로 다른 3명이 신고하면 trigger(4-5)가 그 글의 reported 를 켜서 글이 내려간다
+--   댓글 신고: 자동으로 일어나는 일은 없다. 운영자가 보고 처리한다 (비밀댓글은 볼 수 있는 사람이 둘뿐이라 3명이 모일 수 없다)
+--     · 신고된 댓글 내용은 comment_body 에 복사해 둔다. 글쓴이가 댓글을 지워도 신고 내용은 남는다
+--     · 문제 있는 댓글: comments 에서 그 댓글(id = comment_id)을 지운다
+--   운영자가 하는 일 (Supabase 대시보드 → Table Editor):
+--     · 신고 확인: reports 표에서 사유(reason)와 설명(detail)을 본다. comment_id 가 있으면 댓글 신고다
+--     · 문제없는 글 되살리기: reports 에서 그 글의 글 신고 줄을 지우고, listings 에서 그 글의 reported 를 false 로
+--       (신고 줄을 안 지우면 다음 신고 한 번에 다시 내려간다)
+--     · 문제 있는 글: listings 에서 그 글을 지운다
+create table if not exists public.reports (
+  id          uuid primary key default gen_random_uuid(),
+  listing_id  uuid not null references public.listings (id) on delete cascade,
+  reporter_id uuid not null references public.profiles (id) on delete cascade,
+  comment_id  uuid,                        -- 댓글 신고일 때만. 댓글이 지워져도 신고는 남도록 연결(FK)은 걸지 않는다
+  comment_body text,                       -- 신고 당시의 댓글 내용. DB 가 직접 복사한다 (4-5)
+  reason      text not null,
+  detail      text not null default '',
+  created_at  timestamptz not null default now(),
+  constraint reports_reason check (reason in ('사기 의심', '금지 품목', '부적절한 내용', '기타')),
+  constraint reports_detail_length check (char_length(detail) <= 300)
+);
+-- 한 사람이 같은 글을 한 번만, 같은 댓글을 한 번만 신고한다
+create unique index if not exists reports_once_per_listing_idx on public.reports (listing_id, reporter_id) where comment_id is null;
+create unique index if not exists reports_once_per_comment_idx on public.reports (comment_id, reporter_id) where comment_id is not null;
+
 -- 자주 찾는 기준에 색인(index)을 달아 목록이 빨리 뜨게 한다
 create index if not exists listings_created_at_idx on public.listings (created_at desc);
 create index if not exists listings_seller_id_idx  on public.listings (seller_id);
@@ -119,6 +182,7 @@ create index if not exists comments_listing_id_idx on public.comments (listing_i
 create index if not exists comments_author_id_idx  on public.comments (author_id);
 create index if not exists comments_parent_id_idx  on public.comments (parent_id);
 create index if not exists ratings_ratee_id_idx    on public.ratings (ratee_id);
+create index if not exists favorites_listing_id_idx on public.favorites (listing_id);
 
 
 -- ---------------------------------------------------------------------
@@ -223,7 +287,20 @@ begin
     new.seller_completed_at := null;
     new.buyer_confirmed_at  := null;
     new.reported            := false;
+    -- 공개 시각: 과거로는 못 넣는다. 예약은 60일 뒤까지
+    new.published_at := greatest(coalesce(new.published_at, now()), now());
+    if new.published_at > now() + interval '60 days' then
+      raise exception '예약은 60일 뒤까지만 할 수 있습니다.';
+    end if;
     return new;
+  end if;
+
+  -- 신고가 3건 쌓여 4-5 trigger 가 글을 내리는 경우: reported 만 바꾸고 나머지는 그대로 둔다
+  -- (이 표시는 4-5 함수 안에서만 켜지고, 그 요청이 끝나면 사라진다)
+  if current_setting('private.reporting', true) = '1' then
+    result := old;
+    result.reported := new.reported;
+    return result;
   end if;
 
   -- 로그인 사용자가 아닌 경우(대시보드, 서버 함수)는 그대로 통과
@@ -240,6 +317,27 @@ begin
   if uid = old.seller_id then
     -- 판매자는 구매자 확인 시각을 건드릴 수 없다
     new.buyer_confirmed_at := old.buyer_confirmed_at;
+
+    -- 공개 시각을 바꾸는 경우는 두 가지뿐이다
+    new.published_at := coalesce(new.published_at, old.published_at);
+    if new.published_at is distinct from old.published_at then
+      if old.published_at > now() then
+        -- (1) 아직 공개 전인 예약 글: 예약 시각을 바꾸거나 지금 공개한다
+        new.published_at := greatest(new.published_at, now());
+        if new.published_at > now() + interval '60 days' then
+          raise exception '예약은 60일 뒤까지만 할 수 있습니다.';
+        end if;
+      else
+        -- (2) 끌어올리기: 3일에 한 번, 판매중인 글만. 시각은 DB 가 지금으로 정한다
+        if old.status <> 'available' or new.status <> 'available' then
+          raise exception '판매중인 글만 끌어올릴 수 있습니다.';
+        end if;
+        if old.published_at > now() - interval '3 days' then
+          raise exception '끌어올리기는 3일에 한 번만 할 수 있습니다.';
+        end if;
+        new.published_at := now();
+      end if;
+    end if;
 
     -- 구매자가 이미 확인한 거래: 상태·구매자 고정 (제목·설명 등은 고칠 수 있다)
     if old.buyer_confirmed_at is not null then
@@ -335,6 +433,8 @@ begin
       if parent.listing_id <> new.listing_id then
         raise exception '다른 글의 댓글에는 답글을 달 수 없습니다.';
       end if;
+      -- 답글의 공개/비밀은 원 댓글을 따라간다 (화면이 보낸 값은 무시)
+      new.is_secret := parent.is_secret;
     end if;
     return new;
   end if;
@@ -344,6 +444,7 @@ begin
   new.listing_id := old.listing_id;
   new.author_id  := old.author_id;
   new.parent_id  := old.parent_id;
+  new.is_secret  := old.is_secret;
   new.created_at := old.created_at;
   return new;
 end;
@@ -380,6 +481,57 @@ create trigger refresh_rating
   after insert on public.ratings
   for each row execute function private.refresh_rating();
 
+-- 4-5. reports
+--   댓글 신고: 신고 당시의 댓글 내용을 comment_body 에 복사한다 (화면이 보낸 값은 믿지 않는다)
+create or replace function private.fill_report()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.comment_body := null;
+  if new.comment_id is not null then
+    select c.body into new.comment_body
+    from public.comments c
+    where c.id = new.comment_id and c.listing_id = new.listing_id;
+    if not found then
+      raise exception '신고할 댓글을 찾을 수 없습니다.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists fill_report on public.reports;
+create trigger fill_report
+  before insert on public.reports
+  for each row execute function private.fill_report();
+
+--   글 신고: 서로 다른 3명이 신고하면 그 글을 내린다 (listings.reported = true)
+--   내려간 글은 판매자와 구매자만 볼 수 있다 (5-2). 되살리기는 운영자가 한다 (1-6 설명)
+create or replace function private.hide_reported_listing()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.comment_id is null
+    and (select count(*) from public.reports r where r.listing_id = new.listing_id and r.comment_id is null) >= 3 then
+    perform set_config('private.reporting', '1', true);
+    update public.listings set reported = true where id = new.listing_id and not reported;
+    perform set_config('private.reporting', '', true);
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists hide_reported_listing on public.reports;
+create trigger hide_reported_listing
+  after insert on public.reports
+  for each row execute function private.hide_reported_listing();
+
 
 -- ---------------------------------------------------------------------
 -- 5. 접근 규칙 (RLS)
@@ -389,10 +541,12 @@ alter table public.profiles enable row level security;
 alter table public.listings enable row level security;
 alter table public.comments enable row level security;
 alter table public.ratings  enable row level security;
+alter table public.favorites enable row level security;
+alter table public.reports   enable row level security;
 
 -- 권한(grant): "이 역할이 이 표에 어떤 동작을 시도할 수 있는가". 규칙(policy)보다 먼저 검사된다.
 -- 먼저 전부 거두고, 필요한 것만 다시 준다. (프로젝트 기본 설정이 무엇이든 결과가 같아진다)
-revoke all on public.profiles, public.listings, public.comments, public.ratings from anon, authenticated;
+revoke all on public.profiles, public.listings, public.comments, public.ratings, public.favorites, public.reports from anon, authenticated;
 
 -- profiles 는 이메일(email) 칸만 빼고 읽게 한다. 이메일은 다른 가입자에게 보이면 안 된다.
 -- 내 이메일은 화면이 로그인 정보에서 가져오고, 알림 메일을 보내는 서버 함수는 관리자 역할로 읽는다.
@@ -402,7 +556,7 @@ grant select (id, nickname, rating_avg, rating_count, completed_count, created_a
 grant update (nickname)      on public.profiles to authenticated;
 
 grant select, insert, delete on public.listings to authenticated;
-grant update (title, price, price_krw, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at)
+grant update (title, price, price_krw, negotiable, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at, hidden, published_at)
   on public.listings to authenticated;
 
 grant select, insert, delete on public.comments to authenticated;
@@ -410,8 +564,12 @@ grant update (body)          on public.comments to authenticated;
 
 grant select, insert         on public.ratings  to authenticated;
 
+grant select, insert, delete on public.favorites to authenticated;
+
+grant select, insert         on public.reports   to authenticated;
+
 -- 서버 함수(Edge Function, 댓글 알림 메일)는 관리자 역할로 모든 표를 쓴다
-grant all on public.profiles, public.listings, public.comments, public.ratings to service_role;
+grant all on public.profiles, public.listings, public.comments, public.ratings, public.favorites, public.reports to service_role;
 
 -- 5-1. profiles
 --   읽기: 로그인 사용자 누구나 (이메일 칸 제외, 위 grant 참고) / 수정: 본인의 닉네임만
@@ -428,12 +586,17 @@ create policy "profiles: 본인만 수정" on public.profiles
   with check (id = auth.uid());
 
 -- 5-2. listings
---   읽기: 로그인 사용자 누구나 / 등록: 본인 이름으로만
+--   읽기: 로그인 사용자 누구나. 단 신고로 내려간 글(reported)과 아직 공개 전인 예약 글은 판매자(와 구매자)만
+--   등록: 본인 이름으로만
 --   수정: 판매자, 그리고 구매자(확인만 — 4-1 trigger 가 제한) / 삭제: 판매자, 확정 전까지만
 drop policy if exists "listings: 로그인 사용자 읽기" on public.listings;
 create policy "listings: 로그인 사용자 읽기" on public.listings
   for select to authenticated
-  using (true);
+  using (
+    seller_id = auth.uid()
+    or buyer_id = auth.uid()
+    or (not reported and published_at <= now())
+  );
 
 drop policy if exists "listings: 본인 이름으로 등록" on public.listings;
 create policy "listings: 본인 이름으로 등록" on public.listings
@@ -451,15 +614,16 @@ create policy "listings: 판매자 삭제" on public.listings
   for delete to authenticated
   using (seller_id = auth.uid() and buyer_confirmed_at is null);
 
--- 5-3. comments (비밀댓글)
---   읽기: 그 글의 판매자, 댓글 작성자 본인, 답글이면 원 댓글 작성자
+-- 5-3. comments (비밀댓글 + 공개 댓글)
+--   읽기: 공개 댓글은 로그인 사용자 누구나. 비밀댓글은 그 글의 판매자, 댓글 작성자 본인, 답글이면 원 댓글 작성자
 --   쓰기: 본인 이름으로만. 답글은 그 글의 판매자 또는 원 댓글 작성자만
 --   수정·삭제: 작성자만 (수정은 내용만)
 drop policy if exists "comments: 당사자만 읽기" on public.comments;
 create policy "comments: 당사자만 읽기" on public.comments
   for select to authenticated
   using (
-    author_id = auth.uid()
+    not is_secret
+    or author_id = auth.uid()
     or private.listing_seller_id(listing_id) = auth.uid()
     or (parent_id is not null and private.comment_author_id(parent_id) = auth.uid())
   );
@@ -509,6 +673,54 @@ create policy "ratings: 확정된 거래의 상대만 평가" on public.ratings
           (l.seller_id = auth.uid() and l.buyer_id = ratee_id)
           or (l.buyer_id = auth.uid() and l.seller_id = ratee_id)
         )
+    )
+  );
+
+-- 5-5. favorites (관심)
+--   읽기·추가·취소 모두 본인 것만. 누가 어떤 글을 관심에 담았는지는 다른 사람(판매자 포함)에게 보이지 않는다
+--   내 글에는 관심을 누를 수 없다
+drop policy if exists "favorites: 본인 것만 읽기" on public.favorites;
+create policy "favorites: 본인 것만 읽기" on public.favorites
+  for select to authenticated
+  using (user_id = auth.uid());
+
+drop policy if exists "favorites: 본인 이름으로 추가" on public.favorites;
+create policy "favorites: 본인 이름으로 추가" on public.favorites
+  for insert to authenticated
+  with check (
+    user_id = auth.uid()
+    and private.listing_seller_id(listing_id) is distinct from auth.uid()
+  );
+
+drop policy if exists "favorites: 본인 것만 취소" on public.favorites;
+create policy "favorites: 본인 것만 취소" on public.favorites
+  for delete to authenticated
+  using (user_id = auth.uid());
+
+-- 5-6. reports (신고)
+--   읽기: 본인이 한 신고만 (화면에 "신고한 글이에요"를 보여 주려고). 판매자도 누가 신고했는지 볼 수 없다
+--   쓰기: 본인 이름으로만. 수정·삭제 없음 (운영자는 대시보드에서 관리)
+--     · 글 신고: 남의 글에만
+--     · 댓글 신고: 내가 볼 수 있는 남의 댓글에만 (안쪽 select 가 내 접근 규칙으로 걸러진다)
+drop policy if exists "reports: 본인 것만 읽기" on public.reports;
+create policy "reports: 본인 것만 읽기" on public.reports
+  for select to authenticated
+  using (reporter_id = auth.uid());
+
+drop policy if exists "reports: 본인 이름으로 남의 글만 신고" on public.reports;
+drop policy if exists "reports: 본인 이름으로 남의 글·댓글만 신고" on public.reports;
+create policy "reports: 본인 이름으로 남의 글·댓글만 신고" on public.reports
+  for insert to authenticated
+  with check (
+    reporter_id = auth.uid()
+    and (
+      (comment_id is null and private.listing_seller_id(listing_id) is distinct from auth.uid())
+      or (comment_id is not null and exists (
+        select 1 from public.comments c
+        where c.id = reports.comment_id
+          and c.listing_id = reports.listing_id
+          and c.author_id <> auth.uid()
+      ))
     )
   );
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../lib/auth-context'
 import { STATUS_LABELS, formatPrice } from '../lib/constants'
+import { formatDateTime, isScheduled } from '../lib/listings'
 import { supabase } from '../lib/supabase'
 import type { Listing } from '../lib/types'
 import Button from './Button'
@@ -74,6 +75,9 @@ export default function MyListings({ id, onCount }: Props) {
                   <p className="mt-1 text-sm">
                     {formatPrice(listing.price)}
                     <span className="ml-2 text-xs text-gray-600">{STATUS_LABELS[listing.status]}</span>
+                    {isScheduled(listing) && <span className="ml-2 rounded bg-blue-50 px-1.5 py-0.5 text-xs font-semibold text-blue-700">예약됨 · {formatDateTime(listing.published_at)} 공개 (보스턴 시간)</span>}
+                    {Boolean(listing.hidden) && <span className="ml-2 rounded bg-gray-200 px-1.5 py-0.5 text-xs font-semibold text-gray-700">숨김</span>}
+                    {listing.reported && <span className="ml-2 rounded bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-800">신고로 내려감</span>}
                   </p>
                 </div>
               </Link>

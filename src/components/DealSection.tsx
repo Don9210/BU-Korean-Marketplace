@@ -6,6 +6,7 @@ import {
 } from '../lib/deals'
 import type { Listing } from '../lib/types'
 import Button from './Button'
+import RateDealBox from './RateDealBox'
 
 interface Props {
   listing: Listing
@@ -88,7 +89,11 @@ export default function DealSection({ listing, onChanged }: Props) {
       <section className="border-t border-gray-200 p-4">
         <h2 className="text-lg text-gray-900">거래 확인</h2>
         {confirmed ? (
-          <p className="mt-2 text-sm text-gray-700">거래가 확정됐어요. 내 활동에서 상대를 평가할 수 있어요.</p>
+          <>
+            <p className="mt-2 text-sm text-gray-700">거래가 확정됐어요.</p>
+            {/* 평가 유도: 확인하자마자 바로 평가할 수 있게 한다 (건너뛸 수 있다) */}
+            <RateDealBox listing={listing} userId={userId} />
+          </>
         ) : (
           <div className="mt-2 space-y-3">
             <p className="text-sm text-gray-700">
@@ -108,9 +113,12 @@ export default function DealSection({ listing, onChanged }: Props) {
       <h2 className="text-lg text-gray-900">거래 상태</h2>
 
       {confirmed ? (
-        <p className="mt-2 text-sm text-gray-700">
-          구매자가 확인해서 거래가 확정됐어요. 확정된 거래는 상태를 바꿀 수 없어요.
-        </p>
+        <>
+          <p className="mt-2 text-sm text-gray-700">
+            구매자가 확인해서 거래가 확정됐어요. 확정된 거래는 상태를 바꿀 수 없어요.
+          </p>
+          <RateDealBox listing={listing} userId={userId} />
+        </>
       ) : (
         <>
           <div className="mt-3 grid grid-cols-3 gap-2" role="group" aria-label="거래 상태 바꾸기">

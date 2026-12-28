@@ -60,7 +60,7 @@ export default function DealsToConfirm({ onConfirmed, id, onCount }: Props) {
     try {
       await confirmDeal(deal.id, userId)
       setDeals((current) => current.filter((item) => item.id !== deal.id))
-      setNotice(`'${deal.title}' 거래를 확인했어요. 아래에서 상대를 평가할 수 있어요.`)
+      setNotice(`'${deal.title}' 거래를 확인했어요. 이어서 상대를 평가해 주세요.`)
       onConfirmed?.()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '거래를 확인하지 못했어요. 다시 시도해 주세요.')
