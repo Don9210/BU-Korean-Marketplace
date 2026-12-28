@@ -24,6 +24,8 @@ interface ListingRow {
   id: string
   title: string
   seller_id: string
+  buyer_id: string | null
+  reported: boolean
 }
 
 /** 메일 받을 사람과 그 사람의 역할(판매자 / 댓글 쓴 사람) */
@@ -111,7 +113,7 @@ Deno.serve(async (req) => {
     if (!comment) return json({ skipped: 'comment not found' })
 
     const { data: listing, error: listingError } = await db.from('listings')
-      .select('id, title, seller_id').eq('id', comment.listing_id).maybeSingle()
+      .select('id, title, seller_id, buyer_id, reported').eq('id', comment.listing_id).maybeSingle()
     if (listingError) throw listingError
     if (!listing) return json({ skipped: 'listing not found' })
 
@@ -125,6 +127,10 @@ Deno.serve(async (req) => {
 
     const recipient = pickRecipient(comment as CommentRow, listing as ListingRow, parentAuthorId)
     if (!recipient) return json({ skipped: 'no recipient' })
+    // 신고로 내려간 글은 판매자와 구매자만 볼 수 있다. 글을 볼 수 없는 사람에게는 제목이 담긴 메일을 보내지 않는다.
+    if (listing.reported && recipient.userId !== listing.seller_id && recipient.userId !== listing.buyer_id) {
+      return json({ skipped: 'listing taken down' })
+    }
 
     const { data: profile, error: profileError } = await db.from('profiles')
       .select('email').eq('id', recipient.userId).maybeSingle()

@@ -1,5 +1,5 @@
 -- =====================================================================
--- bu-market DB 설계도 (테이블 6개 + 접근 규칙(RLS) + trigger)
+-- bu-market DB 설계도 (테이블 7개 + 접근 규칙(RLS) + trigger)
 --
 -- 실행 방법: Supabase 대시보드 → SQL Editor → 이 파일 전체를 붙여 넣고 Run.
 -- 여러 번 실행해도 안전하다. (이미 있는 것은 건너뛰거나 새로 덮어쓴다)
@@ -20,7 +20,7 @@ grant usage on schema private to authenticated;
 
 
 -- ---------------------------------------------------------------------
--- 1. 테이블 6개
+-- 1. 테이블 7개
 -- ---------------------------------------------------------------------
 
 -- 1-1. profiles: 사용자 (가입하면 trigger 가 자동으로 한 줄 만든다)
@@ -285,17 +285,60 @@ as $$
 $$;
 
 
--- 접근 규칙 안에서 로그인 사용자가 이 두 함수를 부를 수 있게 한다
+-- 지금 로그인한 사람이 이 글을 볼 수 있는지 (글 읽기 규칙 5-2 와 같은 기준)
+--   신고로 내려간 글은 판매자와 구매자만 본다. 댓글 규칙(5-3)이 이 함수로 글과 같은 기준을 쓴다. (2026-12-28 추가)
+create or replace function private.can_see_listing(p_listing_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.listings l
+    where l.id = p_listing_id
+      and (not l.reported or l.seller_id = auth.uid() or l.buyer_id = auth.uid())
+  );
+$$;
+
+-- 접근 규칙 안에서 로그인 사용자가 이 함수들을 부를 수 있게 한다
 grant execute on function private.listing_seller_id(uuid) to authenticated;
 grant execute on function private.comment_author_id(uuid) to authenticated;
+grant execute on function private.can_see_listing(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------
 -- 4. trigger: 화면 코드가 규칙을 어기지 못하게 DB 가 직접 지킨다
 -- ---------------------------------------------------------------------
 
+-- 4-0. listings: 사진 주소는 이 앱의 사진 저장소(listing-images)에서, 판매자 본인 폴더에 올린 것만 쓸 수 있다
+--   화면을 거치지 않고 직접 요청해 다른 서버의 주소를 넣는 것을 막는다. (2026-12-28 추가)
+--   이 프로젝트의 주소는 로그인 정보(JWT 의 iss)에서 읽는다. 읽지 못하면 Supabase 주소 모양인지만 본다.
+create or replace function private.check_listing_images(urls text[], seller uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  iss  text := coalesce(auth.jwt() ->> 'iss', '');
+  host text := '[a-z0-9]+[.]supabase[.]co';
+  url  text;
+begin
+  if iss ~ '^https://[a-z0-9]+[.]supabase[.]co/auth/v1$' then
+    host := replace(substring(iss from '^https://(.*)/auth/v1$'), '.', '[.]');
+  end if;
+  foreach url in array urls loop
+    if url is null
+      or url !~ ('^https://' || host || '/storage/v1/object/public/listing-images/' || seller::text || '/[A-Za-z0-9._-]+$') then
+      raise exception '사진은 이 앱에서 올린 것만 쓸 수 있습니다.';
+    end if;
+  end loop;
+end;
+$$;
+
 -- 4-1. listings: 거래 상태 규칙
 --   · 새 글은 항상 "판매중"으로 시작한다
 --   · 판매자: "거래완료"로 바꾸려면 댓글 단 사람 중에서 구매자를 골라야 한다
+--   · 판매자: "예약중"으로 바꿀 때 댓글 단 사람 중에서 예약 상대를 고를 수 있다(선택). buyer_id 칸을 같이 쓴다 (2026-12-28 추가)
 --   · 구매자: "거래 확인"(buyer_confirmed_at)만 할 수 있다
 --   · 구매자가 확인한 뒤에는 상태와 구매자를 바꿀 수 없다
 create or replace function private.guard_listing()
@@ -315,8 +358,13 @@ begin
     new.seller_completed_at := null;
     new.buyer_confirmed_at  := null;
     new.reported            := false;
-    -- 공개 시각은 항상 지금이다 (나중에 공개되는 예약 게시는 없다)
+    -- 등록 시각과 공개 시각은 항상 지금이다 (화면이 보낸 값은 무시. 나중에 공개되는 예약 게시는 없다)
+    new.created_at   := now();
     new.published_at := now();
+    -- 로그인 사용자가 올린 글은 사진 주소를 검사한다 (대시보드에서 넣는 경우는 통과)
+    if uid is not null then
+      perform private.check_listing_images(new.image_urls, new.seller_id);
+    end if;
     -- 거래 가능 날짜: 오늘이거나 지난 날짜는 비운다. 120일 뒤까지
     if new.available_from is not null then
       if new.available_from <= today then
@@ -348,6 +396,11 @@ begin
   new.reported   := old.reported;
 
   if uid = old.seller_id then
+    -- 신고로 내려간 글은 판매자가 고칠 수 없다 (내용·사진·상태·숨기기 모두). 운영자가 신고 당시 그대로 확인할 수 있게 한다
+    if old.reported then
+      raise exception '신고로 내려간 글은 고칠 수 없습니다. 운영자가 확인하고 있어요.';
+    end if;
+
     -- 판매자는 구매자 확인 시각을 건드릴 수 없다
     new.buyer_confirmed_at := old.buyer_confirmed_at;
 
@@ -361,6 +414,11 @@ begin
         raise exception '끌어올리기는 3일에 한 번만 할 수 있습니다.';
       end if;
       new.published_at := now();
+    end if;
+
+    -- 사진을 바꾸는 경우: 주소를 다시 검사한다
+    if new.image_urls is distinct from old.image_urls then
+      perform private.check_listing_images(new.image_urls, old.seller_id);
     end if;
 
     -- 거래 가능 날짜를 바꾸는 경우: 오늘이거나 지난 날짜는 비운다. 120일 뒤까지
@@ -384,7 +442,9 @@ begin
       if new.buyer_id is null then
         raise exception '구매자를 선택해야 거래완료로 바꿀 수 있습니다.';
       end if;
-      if not exists (
+      -- 댓글 단 사람인지는 거래완료로 바꾸거나 구매자를 바꾸는 순간에만 검사한다
+      -- (그 뒤에 댓글이 지워져도 제목 수정·숨기기는 계속 할 수 있게)
+      if (old.status <> 'completed' or old.buyer_id is distinct from new.buyer_id) and not exists (
         select 1 from public.comments c
         where c.listing_id = old.id and c.author_id = new.buyer_id
       ) then
@@ -395,8 +455,19 @@ begin
       else
         new.seller_completed_at := old.seller_completed_at;
       end if;
+    elsif new.status = 'reserved' then
+      -- 예약중: 예약 상대(buyer_id)는 비워도 되고, 고른다면 댓글 단 사람 중에서 고른다
+      new.seller_completed_at := null;
+      if new.buyer_id is not null
+        and (old.status <> 'reserved' or old.buyer_id is distinct from new.buyer_id)
+        and not exists (
+          select 1 from public.comments c
+          where c.listing_id = old.id and c.author_id = new.buyer_id
+        ) then
+        raise exception '이 글에 댓글을 단 사람에게만 예약할 수 있습니다.';
+      end if;
     else
-      -- 판매중/예약중으로 되돌리면 구매자 선택도 지운다
+      -- 판매중으로 되돌리면 구매자·예약 상대 선택도 지운다
       new.buyer_id            := null;
       new.seller_completed_at := null;
     end if;
@@ -455,6 +526,37 @@ declare
   parent public.comments;
 begin
   if tg_op = 'INSERT' then
+    -- 작성 시각은 항상 지금이다 (화면이 보낸 값은 무시)
+    new.created_at := now();
+
+    -- 아래 세 가지는 화면도 지키지만, 화면을 거치지 않은 요청도 막으려고 DB 에서 한 번 더 검사한다 (2026-12-28 추가)
+    -- 대시보드(운영자)에서 넣을 때는 검사하지 않는다
+    if auth.uid() is not null then
+      -- 같은 사람이 동시에 보낸 요청은 한 줄로 세운다 (탭 두 개로 동시에 보내도 아래 검사를 피하지 못하게)
+      perform pg_advisory_xact_lock(hashtextextended(new.author_id::text, 0));
+
+      -- (1) 한 사람이 하루(24시간)에 댓글·답글 합쳐 100개까지 (알림 메일 도배 방지)
+      if (select count(*) from public.comments c
+          where c.author_id = new.author_id and c.created_at > now() - interval '24 hours') >= 100 then
+        raise exception '댓글은 하루에 100개까지 쓸 수 있습니다.';
+      end if;
+
+      if new.parent_id is null then
+        -- (2) 거래가 끝난 글에는 새 댓글을 달 수 없다 (이미 있는 댓글의 답글은 된다)
+        if exists (select 1 from public.listings l where l.id = new.listing_id and l.status = 'completed') then
+          raise exception '거래가 끝난 글에는 새 댓글을 달 수 없습니다.';
+        end if;
+        -- (3) 한 사람의 비밀 대화는 글마다 하나
+        if new.is_secret and exists (
+          select 1 from public.comments c
+          where c.listing_id = new.listing_id and c.author_id = new.author_id
+            and c.parent_id is null and c.is_secret
+        ) then
+          raise exception '이 글에는 이미 비밀 대화가 있습니다. 그 댓글에 답글을 달아 주세요.';
+        end if;
+      end if;
+    end if;
+
     if new.parent_id is not null then
       select * into parent from public.comments where id = new.parent_id;
       if not found then
@@ -488,30 +590,39 @@ create trigger guard_comment
   before insert or update on public.comments
   for each row execute function private.guard_comment();
 
--- 4-4. ratings: 평점이 들어오면 평가받은 사람의 평균·개수를 다시 계산
+-- 4-4. ratings: 평점이 들어오거나 지워지면 평가받은 사람의 평균·개수를 다시 계산
+--   글이나 계정이 지워져 평점이 함께 지워질 때도 다시 계산한다. 남은 평점이 없으면 평균은 비운다. (2026-12-28: 지워질 때 추가)
 create or replace function private.refresh_rating()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  target uuid;
 begin
+  if tg_op = 'DELETE' then
+    target := old.ratee_id;
+  else
+    target := new.ratee_id;
+  end if;
+
   update public.profiles p
   set rating_count = s.cnt,
       rating_avg   = s.avg
   from (
     select count(*)::int as cnt, round(avg(score), 2) as avg
     from public.ratings
-    where ratee_id = new.ratee_id
+    where ratee_id = target
   ) s
-  where p.id = new.ratee_id;
-  return new;
+  where p.id = target;
+  return null;
 end;
 $$;
 
 drop trigger if exists refresh_rating on public.ratings;
 create trigger refresh_rating
-  after insert on public.ratings
+  after insert or delete on public.ratings
   for each row execute function private.refresh_rating();
 
 -- 4-5. reports
@@ -523,6 +634,7 @@ security definer
 set search_path = ''
 as $$
 begin
+  new.created_at   := now();  -- 신고 시각은 항상 지금이다 (화면이 보낸 값은 무시)
   new.comment_body := null;
   if new.comment_id is not null then
     select c.body into new.comment_body
@@ -670,20 +782,25 @@ create policy "listings: 판매자 수정, 구매자 확인" on public.listings
 drop policy if exists "listings: 판매자 삭제" on public.listings;
 create policy "listings: 판매자 삭제" on public.listings
   for delete to authenticated
-  using (seller_id = auth.uid() and buyer_confirmed_at is null);
+  -- 신고로 내려간 글은 판매자가 지울 수 없다. 운영자가 확인할 글·댓글·신고 기록이 함께 사라지기 때문이다 (2026-12-28 추가)
+  using (seller_id = auth.uid() and buyer_confirmed_at is null and not reported);
 
 -- 5-3. comments (비밀댓글 + 공개 댓글)
 --   읽기: 공개 댓글은 로그인 사용자 누구나. 비밀댓글은 그 글의 판매자, 댓글 작성자 본인, 답글이면 원 댓글 작성자
 --   쓰기: 본인 이름으로만. 답글은 그 글의 판매자 또는 원 댓글 작성자만
 --   수정·삭제: 작성자만 (수정은 내용만)
+--   신고로 내려간 글의 댓글은 그 글을 볼 수 있는 사람(판매자·구매자)만 읽고 쓴다 (2026-12-28 추가)
 drop policy if exists "comments: 당사자만 읽기" on public.comments;
 create policy "comments: 당사자만 읽기" on public.comments
   for select to authenticated
   using (
-    not is_secret
-    or author_id = auth.uid()
-    or private.listing_seller_id(listing_id) = auth.uid()
-    or (parent_id is not null and private.comment_author_id(parent_id) = auth.uid())
+    private.can_see_listing(listing_id)
+    and (
+      not is_secret
+      or author_id = auth.uid()
+      or private.listing_seller_id(listing_id) = auth.uid()
+      or (parent_id is not null and private.comment_author_id(parent_id) = auth.uid())
+    )
   );
 
 drop policy if exists "comments: 본인 이름으로 쓰기" on public.comments;
@@ -691,6 +808,7 @@ create policy "comments: 본인 이름으로 쓰기" on public.comments
   for insert to authenticated
   with check (
     author_id = auth.uid()
+    and private.can_see_listing(listing_id)
     and (
       parent_id is null
       or private.listing_seller_id(listing_id) = auth.uid()

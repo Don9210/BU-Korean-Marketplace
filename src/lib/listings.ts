@@ -160,12 +160,23 @@ export async function saveListing({ id, userId, original, draft, photos }: {
   let saved = data as Listing | null
 
   if (error) {
+    // DB 가 이유를 적어 거절한 경우(P0001)는 저장되지 않은 것이 확실하다. 이번 사진을 지우고 그 이유를 그대로 보여 준다.
+    if (error.code === 'P0001') {
+      await removeListingImages(uploadedPaths)
+      throw new Error(error.message)
+    }
     // 응답을 잃었어도 저장됐을 수 있다. 확인 없이 사진을 지우지 않는다.
     let persisted: Listing | null = null
     try { persisted = await loadOwnedListing(id, userId) } catch { /* 결과 불명: 사진 보존 */ }
-    if (persisted && persisted.title === values.title && persisted.price === values.price && persisted.price_krw === values.price_krw && Boolean(persisted.negotiable) === values.negotiable &&
+    const sameText = persisted !== null && persisted.title === values.title && persisted.price === values.price && persisted.price_krw === values.price_krw && Boolean(persisted.negotiable) === values.negotiable &&
       persisted.category === values.category && persisted.place === values.place && (persisted.place_detail ?? null) === values.place_detail &&
-      persisted.description === values.description && JSON.stringify(persisted.image_urls) === JSON.stringify(imageUrls)) {
+      persisted.description === values.description && (persisted.available_from ?? null) === availableFrom
+    if (persisted && sameText && JSON.stringify(persisted.image_urls) === JSON.stringify(imageUrls)) {
+      saved = persisted
+    } else if (persisted && !original && error.code === '23505') {
+      // 새 글인데 "이미 있는 글"이라고 거절됨: 앞선 시도가 저장됐고 응답만 잃은 것이다.
+      // 글은 이미 올라가 있으므로 이번에 다시 올린 사진만 지우고 저장된 글로 끝낸다.
+      await removeListingImages(uploadedPaths)
       saved = persisted
     } else {
       // 명확한 DB 거부일 때만 이번 사진을 정리한다. 네트워크 오류는 저장 여부가 불명확하다.
@@ -186,6 +197,7 @@ export async function saveListing({ id, userId, original, draft, photos }: {
 export async function deleteListing(listing: Listing, userId: string) {
   if (listing.seller_id !== userId) throw new Error('내 글만 삭제할 수 있어요.')
   if (listing.buyer_confirmed_at) throw new Error('구매자가 확인한 거래는 삭제할 수 없어요.')
+  if (listing.reported) throw new Error('신고로 내려간 글은 삭제할 수 없어요. 운영자가 확인하고 있어요.')
   const { data, error } = await supabase.from('listings').delete()
     .eq('id', listing.id).eq('seller_id', userId).is('buyer_confirmed_at', null).select('id')
   if (error || !data?.length) throw new Error('글을 삭제하지 못했어요. 새로고침 후 다시 확인해 주세요.')

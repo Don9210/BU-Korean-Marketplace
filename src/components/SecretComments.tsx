@@ -55,8 +55,12 @@ export default function SecretComments({ listing, userId }: Props) {
 
   useEffect(() => {
     let active = true
+    // 불러오는 사이에 내가 댓글을 보냈다면 이 결과는 낡았다. 버리지 않으면 방금 보낸 댓글이 화면에서 사라진다.
+    const sentBefore = sentCount.current
     void loadThreads(listing.id).then((data) => {
       if (!active) return
+      setLoadError('')
+      if (sentBefore !== sentCount.current) return
       setThreads(data.threads)
       setPeople(data.people)
       setLoadError('')
@@ -111,6 +115,8 @@ export default function SecretComments({ listing, userId }: Props) {
     sentCount.current += 1
     setThreads((current) => {
       const list = current ?? []
+      // 자동 확인이 먼저 이 댓글을 가져왔다면 또 붙이지 않는다 (같은 댓글이 두 번 보이지 않게)
+      if (list.some((thread) => thread.root.id === comment.id || thread.replies.some((reply) => reply.id === comment.id))) return list
       const next = comment.parent_id
         ? list.map((thread) => thread.root.id === comment.parent_id
           ? { ...thread, replies: [...thread.replies, comment] }

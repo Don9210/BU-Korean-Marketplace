@@ -35,7 +35,7 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
   const previewUrls = useRef(new Set<string>())
   const mounted = useRef(true)
   const locked = Boolean(busy) || processing
-  // 거래 가능 날짜로 고를 수 있는 범위: 내일부터 60일 뒤까지 (보스턴 날짜)
+  // 거래 가능 날짜로 고를 수 있는 범위: 내일부터 120일 뒤까지 (보스턴 날짜)
   const [minAvailableFrom] = useState(() => bostonDate(1))
   const [maxAvailableFrom] = useState(() => bostonDate(AVAILABLE_FROM_MAX_DAYS))
 
@@ -237,14 +237,16 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
           </label>
         </fieldset>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-        <Button type="submit" disabled={locked}>{busy === 'save' ? '저장 중…' : id ? '수정 저장' : '등록하기'}</Button>
+        {original?.reported && <p role="status" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">신고로 내려간 글은 고칠 수 없어요. 운영자가 확인하고 있어요.</p>}
+        <Button type="submit" disabled={locked || Boolean(original?.reported)}>{busy === 'save' ? '저장 중…' : id ? '수정 저장' : '등록하기'}</Button>
       </form>
       {original && (
         <div className="mt-6 border-t border-gray-200 pt-4">
-          <Button variant="secondary" onClick={handleDelete} disabled={locked || Boolean(original.buyer_confirmed_at)} className="text-red-700">
+          <Button variant="secondary" onClick={handleDelete} disabled={locked || Boolean(original.buyer_confirmed_at) || Boolean(original.reported)} className="text-red-700">
             {busy === 'delete' ? '삭제 중…' : '글 삭제'}
           </Button>
           {original.buyer_confirmed_at && <p className="mt-2 text-xs text-gray-500">구매자가 확인한 거래는 삭제할 수 없어요.</p>}
+          {original.reported && <p className="mt-2 text-xs text-gray-500">신고로 내려간 글은 삭제할 수 없어요. 운영자가 확인하고 있어요.</p>}
         </div>
       )}
       {!locked && <Link to="/me" className="mt-4 inline-block py-3 text-sm text-gray-600 underline">내 활동으로</Link>}
