@@ -4,7 +4,7 @@ import Button from '../components/Button'
 import {
   CATEGORIES, STATUS_LABELS, formatPrice, placeLabel, type Category, type ListingStatus,
 } from '../lib/constants'
-import { isScheduled, publishedTime } from '../lib/listings'
+import { availableFromLabel, publishedTime } from '../lib/listings'
 import { supabase } from '../lib/supabase'
 import type { Listing } from '../lib/types'
 
@@ -56,9 +56,8 @@ async function loadListings(category: Category | null, keyword: string, sort: So
   if (error) throw error
   // 판매자가 숨긴 글과 신고로 내려간 글은 홈 목록에 내보내지 않는다. (DB 에 숨기기 칸이 아직 없으면 전부 보인다)
   // 신고로 내려간 글은 DB 가 다른 사람에게 주지 않지만, 판매자 본인에게는 오므로 여기서 한 번 더 거른다.
-  // 아직 공개 전인 예약 글도 판매자 본인에게는 오므로 여기서 거른다.
-  const rows = (data as Listing[]).filter((listing) => !listing.hidden && !listing.reported && !isScheduled(listing))
-  // 최신순은 공개 시각 기준이다. 끌어올린 글과 방금 공개된 예약 글이 맨 위로 온다.
+  const rows = (data as Listing[]).filter((listing) => !listing.hidden && !listing.reported)
+  // 최신순은 공개 시각 기준이다. 끌어올린 글이 맨 위로 온다.
   if (sort === 'latest') rows.sort((a, b) => publishedTime(b) - publishedTime(a))
   // DB 정렬로는 "거래완료만 맨 아래"를 할 수 없어서(상태가 알파벳 순서로 정렬됨) 여기서 나눈다.
   // 나눠도 각 묶음 안의 순서(최신순 / 가격순 / 평점순)는 그대로 유지된다.
@@ -244,6 +243,7 @@ export default function ListPage() {
  */
 function ListingCard({ listing }: { listing: Listing }) {
   const done = listing.status === 'completed' // 거래완료 글은 회색으로 보여 준다
+  const availableFrom = done ? null : availableFromLabel(listing) // 아직 오지 않은 거래 가능 날짜
 
   return (
     <li>
@@ -266,6 +266,7 @@ function ListingCard({ listing }: { listing: Listing }) {
               <span className="shrink-0 text-xs text-gray-500">제안 가능</span>
             )}
           </div>
+          {availableFrom && <p className="mt-1 truncate text-xs font-semibold text-blue-700">{availableFrom}부터 거래 가능</p>}
         </div>
       </Link>
     </li>

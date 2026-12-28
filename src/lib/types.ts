@@ -32,7 +32,8 @@ export interface Listing {
   buyer_confirmed_at: string | null
   reported: boolean // 신고가 3건 쌓여 내려간 글. 판매자와 구매자만 볼 수 있다
   hidden: boolean // 판매자가 숨긴 글. 홈 목록에만 안 나온다
-  published_at: string // 공개 시각. 미래면 예약 글(그때까지 판매자만 본다). 끌어올리면 지금으로 바뀐다
+  published_at: string // 목록에 올라온 시각. 끌어올리면 지금으로 바뀐다
+  available_from?: string | null // 거래 가능 날짜 'YYYY-MM-DD'(보스턴 날짜). 없으면 지금 바로 거래 가능
   created_at: string
 }
 

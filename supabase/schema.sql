@@ -58,7 +58,8 @@ create table if not exists public.listings (
   buyer_confirmed_at  timestamptz,             -- 구매자가 확인한 시각
   reported            boolean not null default false,
   hidden              boolean not null default false,  -- 판매자가 숨긴 글. 홈 목록에만 안 나온다 (주소로는 열린다)
-  published_at        timestamptz not null default now(),  -- 공개 시각. 미래면 예약 글(그때까지 판매자만 본다). 끌어올리면 지금으로 바뀐다
+  published_at        timestamptz not null default now(),  -- 목록에 올라온 시각. 끌어올리면 지금으로 바뀐다. 홈 최신순의 기준
+  available_from      date,                    -- 거래 가능 날짜(보스턴 날짜). 비어 있으면 지금 바로 거래 가능. 글은 날짜 전에도 모두에게 보인다
   created_at          timestamptz not null default now(),
   constraint listings_title_length  check (char_length(btrim(title)) between 1 and 60),
   constraint listings_price_range   check (price >= 0),
@@ -100,8 +101,7 @@ alter table public.listings add constraint listings_negotiable
 --   2026-12-26: 숨기기(hidden) 추가. 글을 지우지 않고 홈 목록에서만 내린다. 예전 글은 모두 보이는 상태
 alter table public.listings add column if not exists hidden boolean not null default false;
 
---   2026-12-26: 공개 시각(published_at) 추가 — 예약 게시와 끌어올리기에 쓴다. 홈 목록의 최신순은 이 시각 기준
---     · 예약 게시: 미래 시각을 넣으면 그때까지 판매자만 볼 수 있다 (5-2)
+--   2026-12-26: 공개 시각(published_at) 추가 — 끌어올리기에 쓴다. 홈 목록의 최신순은 이 시각 기준
 --     · 끌어올리기: 공개 시각을 지금으로 바꾼다. 3일에 한 번, 판매중인 글만 (4-1 trigger 가 검사)
 --     · 예전 글은 등록 시각(created_at)을 공개 시각으로 삼는다
 alter table public.listings add column if not exists published_at timestamptz;
@@ -109,6 +109,15 @@ update public.listings set published_at = created_at where published_at is null;
 alter table public.listings alter column published_at set default now();
 alter table public.listings alter column published_at set not null;
 create index if not exists listings_published_at_idx on public.listings (published_at desc);
+
+--   2026-12-28: 예약 게시(정한 시각까지 판매자만 보는 글)를 없애고 거래 가능 날짜(available_from)로 바꿈
+--     · 글은 바로 모두에게 보이고, "○월 ○일부터 거래 가능"만 표시한다. 미리 구매자를 구할 수 있다
+--     · 날짜는 보스턴 날짜. 오늘이거나 지난 날짜는 비운다. 120일 뒤까지 (4-1 trigger 가 검사)
+--     · 아직 공개 전이던 예약 글은 지금 공개하고, 예약 시각의 날짜를 거래 가능 날짜로 옮긴다
+alter table public.listings add column if not exists available_from date;
+update public.listings
+  set available_from = (published_at at time zone 'America/New_York')::date, published_at = now()
+  where published_at > now();
 
 -- 1-3. comments: 비밀댓글 (parent_id 가 비어 있으면 댓글, 있으면 그 댓글의 답글)
 create table if not exists public.comments (
@@ -280,6 +289,7 @@ as $$
 declare
   uid    uuid := auth.uid();
   result public.listings;
+  today  date := (now() at time zone 'America/New_York')::date;  -- 보스턴의 오늘 날짜
 begin
   if tg_op = 'INSERT' then
     new.status              := 'available';
@@ -287,10 +297,15 @@ begin
     new.seller_completed_at := null;
     new.buyer_confirmed_at  := null;
     new.reported            := false;
-    -- 공개 시각: 과거로는 못 넣는다. 예약은 60일 뒤까지
-    new.published_at := greatest(coalesce(new.published_at, now()), now());
-    if new.published_at > now() + interval '60 days' then
-      raise exception '예약은 60일 뒤까지만 할 수 있습니다.';
+    -- 공개 시각은 항상 지금이다 (나중에 공개되는 예약 게시는 없다)
+    new.published_at := now();
+    -- 거래 가능 날짜: 오늘이거나 지난 날짜는 비운다. 120일 뒤까지
+    if new.available_from is not null then
+      if new.available_from <= today then
+        new.available_from := null;
+      elsif new.available_from > today + 120 then
+        raise exception '거래 가능 날짜는 120일 뒤까지만 고를 수 있습니다.';
+      end if;
     end if;
     return new;
   end if;
@@ -318,24 +333,24 @@ begin
     -- 판매자는 구매자 확인 시각을 건드릴 수 없다
     new.buyer_confirmed_at := old.buyer_confirmed_at;
 
-    -- 공개 시각을 바꾸는 경우는 두 가지뿐이다
+    -- 공개 시각을 바꾸는 경우는 끌어올리기뿐이다: 3일에 한 번, 판매중인 글만. 시각은 DB 가 지금으로 정한다
     new.published_at := coalesce(new.published_at, old.published_at);
     if new.published_at is distinct from old.published_at then
-      if old.published_at > now() then
-        -- (1) 아직 공개 전인 예약 글: 예약 시각을 바꾸거나 지금 공개한다
-        new.published_at := greatest(new.published_at, now());
-        if new.published_at > now() + interval '60 days' then
-          raise exception '예약은 60일 뒤까지만 할 수 있습니다.';
-        end if;
-      else
-        -- (2) 끌어올리기: 3일에 한 번, 판매중인 글만. 시각은 DB 가 지금으로 정한다
-        if old.status <> 'available' or new.status <> 'available' then
-          raise exception '판매중인 글만 끌어올릴 수 있습니다.';
-        end if;
-        if old.published_at > now() - interval '3 days' then
-          raise exception '끌어올리기는 3일에 한 번만 할 수 있습니다.';
-        end if;
-        new.published_at := now();
+      if old.status <> 'available' or new.status <> 'available' then
+        raise exception '판매중인 글만 끌어올릴 수 있습니다.';
+      end if;
+      if old.published_at > now() - interval '3 days' then
+        raise exception '끌어올리기는 3일에 한 번만 할 수 있습니다.';
+      end if;
+      new.published_at := now();
+    end if;
+
+    -- 거래 가능 날짜를 바꾸는 경우: 오늘이거나 지난 날짜는 비운다. 120일 뒤까지
+    if new.available_from is distinct from old.available_from and new.available_from is not null then
+      if new.available_from <= today then
+        new.available_from := null;
+      elsif new.available_from > today + 120 then
+        raise exception '거래 가능 날짜는 120일 뒤까지만 고를 수 있습니다.';
       end if;
     end if;
 
@@ -556,7 +571,7 @@ grant select (id, nickname, rating_avg, rating_count, completed_count, created_a
 grant update (nickname)      on public.profiles to authenticated;
 
 grant select, insert, delete on public.listings to authenticated;
-grant update (title, price, price_krw, negotiable, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at, hidden, published_at)
+grant update (title, price, price_krw, negotiable, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at, hidden, published_at, available_from)
   on public.listings to authenticated;
 
 grant select, insert, delete on public.comments to authenticated;
@@ -586,7 +601,7 @@ create policy "profiles: 본인만 수정" on public.profiles
   with check (id = auth.uid());
 
 -- 5-2. listings
---   읽기: 로그인 사용자 누구나. 단 신고로 내려간 글(reported)과 아직 공개 전인 예약 글은 판매자(와 구매자)만
+--   읽기: 로그인 사용자 누구나. 단 신고로 내려간 글(reported)은 판매자(와 구매자)만
 --   등록: 본인 이름으로만
 --   수정: 판매자, 그리고 구매자(확인만 — 4-1 trigger 가 제한) / 삭제: 판매자, 확정 전까지만
 drop policy if exists "listings: 로그인 사용자 읽기" on public.listings;
@@ -595,7 +610,7 @@ create policy "listings: 로그인 사용자 읽기" on public.listings
   using (
     seller_id = auth.uid()
     or buyer_id = auth.uid()
-    or (not reported and published_at <= now())
+    or not reported
   );
 
 drop policy if exists "listings: 본인 이름으로 등록" on public.listings;

@@ -8,7 +8,7 @@ import ReportButton from '../components/ReportButton'
 import SecretComments from '../components/SecretComments'
 import { useAuth } from '../lib/auth-context'
 import { STATUS_LABELS, formatKrw, formatPrice, placeLabel, type ListingStatus } from '../lib/constants'
-import { BUMP_INTERVAL_DAYS, bumpListing, formatDateTime, isScheduled, nextBumpTime, setListingHidden } from '../lib/listings'
+import { BUMP_INTERVAL_DAYS, availableFromLabel, bumpListing, formatDateTime, nextBumpTime, setListingHidden } from '../lib/listings'
 import { supabase } from '../lib/supabase'
 import type { Listing, Profile } from '../lib/types'
 
@@ -102,6 +102,7 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
 
   const isSeller = userId === listing.seller_id
   const completed = listing.status === 'completed'
+  const availableFrom = completed ? null : availableFromLabel(listing) // 아직 오지 않은 거래 가능 날짜
 
   return (
     <article>
@@ -122,9 +123,9 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
                 신고가 여러 건 들어와 글이 내려갔어요. 다른 사람에게 보이지 않고, 운영자가 확인하고 있어요.
               </p>
             )}
-            {isSeller && isScheduled(listing) && (
+            {availableFrom && (
               <p role="status" className="mb-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">
-                예약된 글이에요. 보스턴 시간 {formatDateTime(listing.published_at)}에 공개돼요. 그 전에는 나만 볼 수 있어요. 시각은 “글 수정·삭제”에서 바꿀 수 있어요.
+                <span className="font-semibold">{availableFrom}부터 거래 가능</span>한 물건이에요. {isSeller ? '날짜는 “글 수정·삭제”에서 바꿀 수 있어요.' : '그 전에 댓글로 미리 약속을 잡을 수 있어요.'}
               </p>
             )}
             {Boolean(listing.hidden) && (
@@ -197,8 +198,8 @@ function BumpButton({ listing, userId, onChanged }: { listing: Listing; userId: 
   // 화면을 연 시각. 이 시각을 기준으로 지금 끌어올릴 수 있는지 본다 (최종 검사는 DB 가 한다)
   const [openedAt] = useState(() => Date.now())
 
-  // DB 에 공개 시각 칸이 아직 없거나, 판매중이 아니거나, 아직 공개 전인 예약 글이면 버튼을 두지 않는다
-  if (!listing.published_at || listing.status !== 'available' || isScheduled(listing)) return null
+  // DB 에 공개 시각 칸이 아직 없거나 판매중이 아니면 버튼을 두지 않는다
+  if (!listing.published_at || listing.status !== 'available') return null
   const next = nextBumpTime(listing)
   const ready = next <= openedAt
 
