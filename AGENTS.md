@@ -57,6 +57,8 @@
     - 거래 가능 날짜: 글 등록·수정에서 선택으로 날짜를 고른다(`listings.available_from`). 글은 바로 모두에게 보이고 댓글도 달 수 있으며, 목록·상세에 "○월 ○일부터 거래 가능"만 표시한다(이사·귀국 날짜에 맞춰 미리 구매자를 구하는 용도). 비우면 지금 바로 거래 가능. 내일부터 120일(약 한 학기) 뒤까지, **보스턴 날짜** 기준. 날짜가 되면 표시가 저절로 사라진다. 정한 시각까지 글을 숨겨 두는 예약 게시는 없다.
     - 끌어올리기: 판매자가 상세 화면에서 누르면 공개 시각(`listings.published_at`)이 지금으로 바뀌어 목록 맨 위로 간다. 홈 목록의 최신순은 이 시각 기준이다. **3일에 한 번, 판매중인 글만, 횟수 제한 없음.** 검사와 시각은 DB trigger 가 한다. 끌어올린 횟수는 세지 않고 보여 주지도 않는다.
 
+14. **의견 보내기** — 사용자가 불편한 점·있었으면 하는 기능을 운영자에게 보낸다. "내 활동" 맨 아래의 의견 칸(종류 3가지: 불편한 점 / 있었으면 하는 기능 / 기타 + 내용 1,000자). 화면 맨 아래 만든이 옆 "의견 보내기" 링크로도 간다(로그인한 화면에서만). 보내기만 되고 화면에서는 다시 읽지 않는다. 한 사람이 하루 10개까지(DB trigger). 운영자(팀원 3명)는 Supabase 대시보드의 `feedback` 표에서 읽는다. 답장·알림 메일·관리자 화면은 없다. (2026-12-28 추가)
+
 ## 만들지 않는 기능 — 제안도 하지 마라
 
 실시간 채팅, 푸시 알림, 학교 선택, 결제·에스크로, 배송, 지도, 학생증 스캔, 관리자 승인, 독촉 알림, PC 전용 레이아웃.
@@ -69,7 +71,7 @@
 - 사진 최대 5장. 가격은 달러 정수, 0 = "무료 나눔".
 - 원화 가격(`price_krw`)은 선택 입력. "원화로도 받아요"라는 뜻이며 판매자가 금액을 직접 적는다(자동 환산 없음). 무료 나눔에는 적지 않는다.
 
-## DB — 테이블 6개만. 더 필요하면 먼저 물어봐라
+## DB — 테이블 7개만. 더 필요하면 먼저 물어봐라
 
 ```
 profiles  (id uuid PK → auth.users, email, nickname unique, rating_avg numeric null,
@@ -84,6 +86,7 @@ ratings   (id uuid PK, listing_id → listings, rater_id → profiles, ratee_id 
 favorites (user_id → profiles, listing_id → listings, created_at, PK(user_id, listing_id))
 reports   (id uuid PK, listing_id → listings, reporter_id → profiles, comment_id null, comment_body null,
            reason, detail, created_at, 같은 글·같은 댓글은 한 사람이 한 번만)
+feedback  (id uuid PK, user_id → profiles, kind, body 1~1000자, created_at)
 ```
 
 RLS(접근 규칙)는 반드시 DB에 넣는다:
@@ -93,6 +96,7 @@ RLS(접근 규칙)는 반드시 DB에 넣는다:
 - `ratings` 삽입은 `buyer_confirmed_at`이 있는 글에서, rater가 그 글의 seller 또는 buyer일 때만.
 - `reports` 읽기는 본인 `reporter_id` 것만, 삽입은 본인 이름으로 남의 글 또는 내가 볼 수 있는 남의 댓글에만. 수정·삭제 없음.
 - `listings` 중 `reported` 가 켜진 글은 `seller_id`, `buyer_id` 본인만 읽는다.
+- `feedback` 삽입은 본인 `user_id` 로만. 읽기·수정·삭제 없음(운영자는 대시보드에서 본다).
 - `favorites` 읽기·삽입·삭제는 본인 `user_id` 것만. 내 글에는 삽입할 수 없다.
 - `profiles` 수정은 본인만. `completed_count`, `rating_avg`, `rating_count`는 trigger가 갱신한다. 화면 코드에서 직접 올리지 마라.
 - `auth.users` 생성 시 이메일이 `@bu.edu`로 끝나지 않으면 거부.
@@ -114,7 +118,7 @@ RLS(접근 규칙)는 반드시 DB에 넣는다:
 
 ## 화면 7개 (이것만)
 
-1 로그인(이메일) · 2 코드 입력 · 3 프로필 설정(닉네임) · 4 목록(홈) · 5 글 등록/수정 · 6 상세(+비밀댓글) · 7 내 활동(내 글, 내가 댓글 단 글, 확인 대기 거래, 평가할 거래, 관심 목록)
+1 로그인(이메일) · 2 코드 입력 · 3 프로필 설정(닉네임) · 4 목록(홈) · 5 글 등록/수정 · 6 상세(+비밀댓글) · 7 내 활동(내 글, 내가 댓글 단 글, 확인 대기 거래, 평가할 거래, 관심 목록, 의견 보내기)
 
 ## 작업 방식
 

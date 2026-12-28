@@ -101,7 +101,7 @@ export default function AppLayout() {
         <div className="flex-1">
           <Outlet />
         </div>
-        <Credits />
+        <Credits feedbackLink />
       </main>
 
       {/* 폰용 아래 메뉴: 아이콘 + 글자 */}

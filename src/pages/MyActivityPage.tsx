@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, type ComponentType, type SVGProps } from 'react'
 import DealsToConfirm from '../components/DealsToConfirm'
 import DealsToRate from '../components/DealsToRate'
+import FeedbackSection from '../components/FeedbackSection'
 import { IconChat, IconCheckCircle, IconHeart, IconStar, IconTag } from '../components/icons'
 import MyCommentedListings from '../components/MyCommentedListings'
 import MyFavoriteListings from '../components/MyFavoriteListings'
@@ -106,6 +107,8 @@ export default function MyActivityPage() {
         <MyCommentedListings id="commented" onCount={onCount.commented} />{/* 기능 4 */}
         <MyFavoriteListings id="favorite" onCount={onCount.favorite} />
       </div>
+
+      <FeedbackSection />
     </>
   )
 }
