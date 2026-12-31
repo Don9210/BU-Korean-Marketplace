@@ -301,7 +301,7 @@ function PhotoSlider({ urls, title, grayscale }: { urls: string[]; title: string
             key={`${i}-${url}`}
             src={url}
             alt={`${title} 사진 ${i + 1}`}
-            className={`aspect-square w-full shrink-0 snap-center object-cover ${grayscale ? 'grayscale' : ''}`}
+            className={`aspect-square w-full shrink-0 snap-center object-contain ${grayscale ? 'grayscale' : ''}`}
           />
         ))}
       </div>
