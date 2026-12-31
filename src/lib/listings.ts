@@ -1,5 +1,5 @@
 import { CATEGORIES, PLACES, MAX_IMAGES, PLACE_DETAIL_MAX, type Category, type Place } from './constants'
-import { LISTING_IMAGE_BUCKET, makeListingThumbnail, ownedImagePath, removeListingImages, thumbnailOf } from './listing-images'
+import { compressListingImage, LISTING_IMAGE_BUCKET, makeListingThumbnail, ownedImagePath, removeListingImages, thumbnailOf, type PhotoRotation } from './listing-images'
 import { supabase } from './supabase'
 import type { Listing } from './types'
 
@@ -63,7 +63,12 @@ export interface ListingDraft {
 export interface ListingPhoto {
   id: string
   previewUrl: string
+  /** 새로 고른 사진: 돌리지 않은 채로 압축한 파일 */
   file?: File
+  /** 새로 고른 사진: 사용자가 고른 원본. 돌린 사진은 저장할 때 여기서 한 번만 만든다 */
+  source?: File
+  /** 새로 고른 사진: 오른쪽으로 돌린 각도 */
+  rotation?: PhotoRotation
   existingUrl?: string
 }
 
@@ -118,24 +123,32 @@ export async function saveListing({ id, userId, original, draft, photos }: {
   const validationError = validateListing(draft, photos.length)
   if (validationError) throw new Error(validationError)
   if (original && original.seller_id !== userId) throw new Error('내 글만 수정할 수 있어요.')
+  // 돌린 사진은 원본에서 한 번만 다시 만든다. (여러 번 돌려도 화질이 거듭 나빠지지 않는다)
+  // 올리기 전에 해서, 실패하면 인터넷 문제가 아니라 사진 문제라고 알려 준다.
+  const files: (File | undefined)[] = []
+  for (const { file, source, rotation } of photos) {
+    files.push(source && rotation ? await compressListingImage(source, rotation) : file)
+  }
+
   const uploadedPaths: string[] = []
   const imageUrls: string[] = []
 
   try {
-    for (const photo of photos) {
+    for (const [index, photo] of photos.entries()) {
+      const file = files[index]
       if (photo.existingUrl) {
         if (!original?.image_urls.includes(photo.existingUrl)) throw new Error('사진 정보를 다시 확인해 주세요.')
         imageUrls.push(photo.existingUrl)
-      } else if (photo.file) {
+      } else if (file) {
         const path = `${userId}/${crypto.randomUUID()}.jpg`
         const { error } = await supabase.storage.from(LISTING_IMAGE_BUCKET)
-          .upload(path, photo.file, { contentType: 'image/jpeg', upsert: false })
+          .upload(path, file, { contentType: 'image/jpeg', upsert: false })
         if (error) throw error
         uploadedPaths.push(path)
         // 목록용 작은 사진도 같이 올린다. 실패해도 글은 저장한다 (목록이 원본을 대신 보여 준다).
         try {
           await supabase.storage.from(LISTING_IMAGE_BUCKET)
-            .upload(thumbnailOf(path), await makeListingThumbnail(photo.file), { contentType: 'image/jpeg', upsert: false })
+            .upload(thumbnailOf(path), await makeListingThumbnail(file), { contentType: 'image/jpeg', upsert: false })
         } catch { /* 작은 사진 없이 진행 */ }
         imageUrls.push(supabase.storage.from(LISTING_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl)
       } else {
