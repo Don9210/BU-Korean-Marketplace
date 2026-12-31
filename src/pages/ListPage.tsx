@@ -7,7 +7,10 @@ import {
 } from '../lib/constants'
 import { availableFromLabel, publishedTime } from '../lib/listings'
 import { supabase } from '../lib/supabase'
-import type { Listing } from '../lib/types'
+import type { Listing, Profile } from '../lib/types'
+
+/** 목록의 글 한 줄. 판매자의 닉네임과 평점도 같이 받아 온다. */
+type ListedItem = Listing & { seller: Pick<Profile, 'nickname' | 'rating_avg'> | null }
 
 // 화면 4 · 목록(홈) — 기능 3
 // 검색어·카테고리·정렬·판매중 필터·가격 제안 필터는 주소창(예: /?q=책상&category=가구&sort=price&available=1&nego=1)에 저장한다.
@@ -37,9 +40,7 @@ function escapeLike(text: string) {
 
 /** 조건에 맞는 글을 DB 에서 가져온다. 누가 볼 수 있는지는 DB 접근 규칙(RLS)이 검사한다. */
 async function loadListings(category: Category | null, keyword: string, sort: SortOption, availableOnly: boolean, negotiableOnly: boolean) {
-  let query = sort === 'rating'
-    ? supabase.from('listings').select('*, seller:profiles!seller_id(rating_avg)')
-    : supabase.from('listings').select('*')
+  let query = supabase.from('listings').select('*, seller:profiles!seller_id(nickname, rating_avg)')
   if (category) query = query.eq('category', category)
   if (keyword) query = query.ilike('title', `%${escapeLike(keyword)}%`) // 제목에 검색어가 들어간 글
   if (availableOnly) query = query.eq('status', 'available')
@@ -57,7 +58,7 @@ async function loadListings(category: Category | null, keyword: string, sort: So
   if (error) throw error
   // 판매자가 숨긴 글과 신고로 내려간 글은 홈 목록에 내보내지 않는다. (DB 에 숨기기 칸이 아직 없으면 전부 보인다)
   // 신고로 내려간 글은 DB 가 다른 사람에게 주지 않지만, 판매자 본인에게는 오므로 여기서 한 번 더 거른다.
-  const rows = (data as Listing[]).filter((listing) => !listing.hidden && !listing.reported)
+  const rows = (data as ListedItem[]).filter((listing) => !listing.hidden && !listing.reported)
   // 최신순은 공개 시각 기준이다. 끌어올린 글이 맨 위로 온다.
   if (sort === 'latest') rows.sort((a, b) => publishedTime(b) - publishedTime(a))
   // DB 정렬로는 "거래완료만 맨 아래"를 할 수 없어서(상태가 알파벳 순서로 정렬됨) 여기서 나눈다.
@@ -82,7 +83,7 @@ export default function ListPage() {
   // 마지막으로 받은 결과. key 는 "어떤 조건으로 받은 결과인지"를 적어 둔 것이다.
   // 조건이 바뀌면 key 가 달라지므로 새 결과가 올 때까지 자동으로 "불러오는 중"이 된다.
   const requestKey = `${category ?? ''}|${q}|${sort}|${availableOnly}|${negotiableOnly}|${retry}`
-  const [result, setResult] = useState<{ key: string; listings: Listing[]; error: string } | null>(null)
+  const [result, setResult] = useState<{ key: string; listings: ListedItem[]; error: string } | null>(null)
   const loading = result?.key !== requestKey
   const listings = result?.listings ?? []
   const error = loading ? '' : result?.error ?? ''
@@ -239,10 +240,11 @@ export default function ListPage() {
 }
 
 /**
- * 물건 카드 한 장: 대표 사진(첫 장) · 제목 · 카테고리 · 장소 · 상태 · 가격. 누르면 상세 화면.
+ * 물건 카드 한 장: 대표 사진(첫 장) · 제목 · 카테고리 · 장소 · 상태 · 가격 · 판매자(닉네임, 평점). 누르면 상세 화면.
  * 폰에서는 사진이 왼쪽인 한 줄, 넓은 화면에서는 사진이 위인 카드(격자).
  */
-function ListingCard({ listing }: { listing: Listing }) {
+function ListingCard({ listing }: { listing: ListedItem }) {
+  const { seller } = listing
   const done = listing.status === 'completed' // 거래완료 글은 회색으로 보여 준다
   const availableFrom = done ? null : availableFromLabel(listing) // 아직 오지 않은 거래 가능 날짜
 
@@ -267,6 +269,19 @@ function ListingCard({ listing }: { listing: Listing }) {
             )}
           </div>
           {availableFrom && <p className="mt-1 truncate text-xs font-semibold text-blue-700">{availableFrom}부터 거래 가능</p>}
+          {/* 판매자: 닉네임이 길면 닉네임만 줄이고 평점은 항상 보인다. 평가가 없으면 닉네임만 */}
+          {seller?.nickname && (
+            <p className="mt-1 flex text-xs text-gray-500">
+              <span className="sr-only">판매자 </span>
+              <span className="truncate">{seller.nickname}</span>
+              {seller.rating_avg !== null && (
+                <span className="shrink-0">
+                  <span aria-hidden="true">&nbsp;· <span className="text-amber-500">★</span> {Number(seller.rating_avg).toFixed(1)}</span>
+                  <span className="sr-only">, 평점 5점 만점에 {Number(seller.rating_avg).toFixed(1)}점</span>
+                </span>
+              )}
+            </p>
+          )}
         </div>
       </Link>
     </li>
