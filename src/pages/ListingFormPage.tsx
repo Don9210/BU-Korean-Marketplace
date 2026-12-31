@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import Button from '../components/Button'
 import { useAuth } from '../lib/auth-context'
 import { CATEGORIES, PLACES, MAX_IMAGES, PLACE_DETAIL_MAX, type Category, type Place } from '../lib/constants'
-import { compressListingImage } from '../lib/listing-images'
+import { compressListingImage, type PhotoRotation } from '../lib/listing-images'
 import {
   AVAILABLE_FROM_MAX_DAYS, bostonDate, deleteListing, loadOwnedListing, saveListing, validateListing,
   type ListingDraft, type ListingPhoto,
@@ -74,7 +74,7 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
         if (!mounted.current) return
         const url = URL.createObjectURL(compressed)
         previewUrls.current.add(url)
-        additions.push({ id: crypto.randomUUID(), previewUrl: url, file: compressed })
+        additions.push({ id: crypto.randomUUID(), previewUrl: url, file: compressed, source: file, rotation: 0 })
       }
       setPhotos((current) => [...current, ...additions])
     } catch (failure) {
@@ -89,6 +89,13 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
     setPhotos((current) => current.filter((item) => item.id !== photo.id))
     if (photo.file) { URL.revokeObjectURL(photo.previewUrl); previewUrls.current.delete(photo.previewUrl) }
     setError('')
+  }
+
+  /** 새로 고른 사진을 오른쪽으로 90도 돌린다. 각도만 기억하고, 실제 변환은 저장할 때 한 번만 한다. */
+  function rotatePhoto(photoId: string) {
+    setPhotos((current) => current.map((photo) => photo.id === photoId
+      ? { ...photo, rotation: (((photo.rotation ?? 0) + 90) % 360) as PhotoRotation }
+      : photo))
   }
 
   /** 사진을 옮긴다. to 는 옮겨 갈 자리(0 = 대표 사진). */
@@ -154,13 +161,19 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
         <fieldset disabled={locked} className="space-y-5 disabled:opacity-70">
           <div>
             <label htmlFor="listing-photos" className="block text-sm font-semibold">사진 ({photos.length}/{MAX_IMAGES})</label>
-            <p id="photos-help" className="mt-1 text-xs text-gray-500">사진 1~{MAX_IMAGES}장을 추가해 주세요. 첫 사진이 대표 사진이에요. 화살표로 순서를 바꿀 수 있어요.</p>
+            <p id="photos-help" className="mt-1 text-xs text-gray-500">사진 1~{MAX_IMAGES}장을 추가해 주세요. 첫 사진이 대표 사진이에요. 화살표로 순서를 바꾸고, 새로 고른 사진은 ↻ 버튼으로 돌릴 수 있어요.</p>
             <div className="mt-3 grid grid-cols-3 gap-2 md:grid-cols-5">
               {photos.map((photo, index) => (
                 <div key={photo.id}>
                   <div className="relative">
-                    <img src={photo.previewUrl} alt={`사진 ${index + 1}`} className="aspect-square w-full rounded-lg border border-gray-200 object-cover" />
+                    <img src={photo.previewUrl} alt={`사진 ${index + 1}`} style={photo.rotation ? { transform: `rotate(${photo.rotation}deg)` } : undefined}
+                      className="aspect-square w-full rounded-lg border border-gray-200 object-cover" />
                     {index === 0 && <span className="absolute left-1 top-1 rounded bg-brand px-1.5 py-0.5 text-[11px] font-semibold text-white">대표</span>}
+                    {/* 회전: 새로 고른 사진에만 보인다. 이미 올라간 사진은 돌릴 수 없다 */}
+                    {photo.source && (
+                      <button type="button" onClick={() => rotatePhoto(photo.id)} aria-label="사진 회전"
+                        className="absolute right-1 top-1 h-11 w-11 rounded-lg border border-gray-300 bg-white/90 text-xl text-gray-800">↻</button>
+                    )}
                   </div>
                   {/* 순서 바꾸기: 앞으로 · 뒤로. 맨 앞 사진이 대표 사진이 된다 */}
                   <div className="mt-1 flex gap-1">
