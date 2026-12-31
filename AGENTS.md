@@ -61,6 +61,8 @@
 
 14. **의견 보내기** — 사용자가 불편한 점·있었으면 하는 기능을 운영자에게 보낸다. "내 활동" 맨 아래의 의견 칸(종류 3가지: 불편한 점 / 있었으면 하는 기능 / 기타 + 내용 1,000자). 화면 맨 아래 만든이 옆 "의견 보내기" 링크로도 간다(로그인한 화면에서만). 보내기만 되고 화면에서는 다시 읽지 않는다. 한 사람이 하루 10개까지(DB trigger). 운영자(팀원 3명)는 Supabase 대시보드의 `feedback` 표에서 읽는다. 답장·알림 메일·관리자 화면은 없다. (2026-12-28 추가)
 
+15. **방문 기록** — 로그인한 회원이 어느 날 몇 번 앱을 열었는지 `daily_visits` 에 남긴다(회원 한 명당 하루 한 줄, **보스턴 날짜** 기준). 앱을 열 때와 다른 탭에서 돌아올 때 DB 함수 `record_visit()` 을 부르고(5분에 한 번까지, 실패해도 조용히 넘어감), 마지막 접속에서 30분 넘게 지났을 때만 방문 횟수를 +1 한다. 본 글·검색어·IP 는 저장하지 않는다. 화면에는 아무것도 보이지 않고, 운영자만 Supabase 대시보드에서 본다. (2026-12-31 추가)
+
 ## 만들지 않는 기능 — 제안도 하지 마라
 
 실시간 채팅, 푸시 알림, 학교 선택, 결제·에스크로, 배송, 지도, 학생증 스캔, 관리자 승인, 독촉 알림, PC 전용 레이아웃.
@@ -73,7 +75,7 @@
 - 사진 최대 5장. 가격은 달러 정수, 0 = "무료 나눔".
 - 원화 가격(`price_krw`)은 선택 입력. "원화로도 받아요"라는 뜻이며 판매자가 금액을 직접 적는다(자동 환산 없음). 무료 나눔에는 적지 않는다.
 
-## DB — 테이블 7개만. 더 필요하면 먼저 물어봐라
+## DB — 테이블 8개만. 더 필요하면 먼저 물어봐라
 
 ```
 profiles  (id uuid PK → auth.users, email, nickname unique, rating_avg numeric null,
@@ -89,6 +91,7 @@ favorites (user_id → profiles, listing_id → listings, created_at, PK(user_id
 reports   (id uuid PK, listing_id → listings, reporter_id → profiles, comment_id null, comment_body null,
            reason, detail, created_at, 같은 글·같은 댓글은 한 사람이 한 번만)
 feedback  (id uuid PK, user_id → profiles, kind, body 1~1000자, created_at)
+daily_visits (user_id → profiles, day date, visits int, last_seen_at, PK(user_id, day))
 ```
 
 RLS(접근 규칙)는 반드시 DB에 넣는다:
@@ -99,6 +102,7 @@ RLS(접근 규칙)는 반드시 DB에 넣는다:
 - `reports` 읽기는 본인 `reporter_id` 것만, 삽입은 본인 이름으로 남의 글 또는 내가 볼 수 있는 남의 댓글에만. 수정·삭제 없음.
 - `listings` 중 `reported` 가 켜진 글은 `seller_id`, `buyer_id` 본인만 읽는다. 그 글의 댓글도 이 두 사람만 읽고 쓰며, 댓글 알림 메일도 이 두 사람에게만 간다. 판매자는 내려간 글을 고칠 수 없다(내용·사진·상태·숨기기 모두. DB trigger). 운영자가 대시보드에서 되살리면 다시 고칠 수 있다. (2026-12-28 추가)
 - `feedback` 삽입은 본인 `user_id` 로만. 읽기·수정·삭제 없음(운영자는 대시보드에서 본다).
+- `daily_visits` 는 화면에서 읽기·쓰기 모두 막는다. `record_visit()` 함수(로그인한 사람만 실행, 사용자는 `auth.uid()` 로만 정함)로만 기록한다.
 - `favorites` 읽기·삽입·삭제는 본인 `user_id` 것만. 내 글에는 삽입할 수 없다.
 - `profiles` 수정은 본인만. `completed_count`, `rating_avg`, `rating_count`는 trigger가 갱신한다. 화면 코드에서 직접 올리지 마라.
 - `auth.users` 생성 시 이메일이 `@bu.edu`로 끝나지 않으면 거부.

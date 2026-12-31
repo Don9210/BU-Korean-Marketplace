@@ -1,5 +1,5 @@
 -- =====================================================================
--- bu-market DB 설계도 (테이블 7개 + 접근 규칙(RLS) + trigger)
+-- bu-market DB 설계도 (테이블 8개 + 접근 규칙(RLS) + trigger)
 --
 -- 실행 방법: Supabase 대시보드 → SQL Editor → 이 파일 전체를 붙여 넣고 Run.
 -- 여러 번 실행해도 안전하다. (이미 있는 것은 건너뛰거나 새로 덮어쓴다)
@@ -20,7 +20,7 @@ grant usage on schema private to authenticated;
 
 
 -- ---------------------------------------------------------------------
--- 1. 테이블 7개
+-- 1. 테이블 8개 (여덟 번째 daily_visits 는 함수와 함께 7번에 있다)
 -- ---------------------------------------------------------------------
 
 -- 1-1. profiles: 사용자 (가입하면 trigger 가 자동으로 한 줄 만든다)
@@ -951,7 +951,59 @@ create policy "listing-images: 내 사진 읽기" on storage.objects
 
 
 -- ---------------------------------------------------------------------
--- 7.여기서 하지 않는 것 (대시보드에서 따로 설정)
+-- 7. 방문 기록 (2026-12-31)
+--    로그인한 회원이 어느 날 몇 번 앱을 열었는지만 남긴다. 본 글·검색어·IP 는 저장하지 않는다.
+--    화면은 이 표를 직접 읽거나 쓸 수 없고, 아래 record_visit() 함수만 부를 수 있다.
+--    운영자는 대시보드(Table Editor → daily_visits)에서 본다.
+-- ---------------------------------------------------------------------
+
+-- 7-1. daily_visits: 회원 한 명당 하루에 한 줄. 회원이 지워지면 기록도 함께 지워진다
+create table if not exists public.daily_visits (
+  user_id      uuid not null references public.profiles (id) on delete cascade,
+  day          date not null,                  -- 보스턴 날짜 (America/New_York)
+  visits       int  not null default 1,        -- 그날의 방문 횟수 (30분 넘게 쉬었다 오면 +1)
+  last_seen_at timestamptz not null default now(),
+  primary key (user_id, day)
+);
+
+-- 접근 규칙(RLS)을 켜고 규칙은 하나도 만들지 않는다 = 화면에서는 전부 막힌다
+alter table public.daily_visits enable row level security;
+revoke all on public.daily_visits from anon, authenticated;
+grant all on public.daily_visits to service_role;
+
+-- 7-2. record_visit(): 지금 로그인한 사람의 오늘 방문을 적는다
+--   누구인지는 auth.uid() 로만 정한다. 받는 값이 없어서 남의 이름으로 적을 수 없다.
+--   on conflict: 여러 탭에서 동시에 불려도 오류 없이 한 줄에 차례로 반영된다
+create or replace function public.record_visit()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_now     timestamptz := clock_timestamp();
+begin
+  if v_user_id is null then
+    raise exception '로그인이 필요합니다.';
+  end if;
+
+  insert into public.daily_visits as d (user_id, day, visits, last_seen_at)
+  values (v_user_id, (v_now at time zone 'America/New_York')::date, 1, v_now)
+  on conflict (user_id, day) do update
+    set visits = d.visits
+          + case when d.last_seen_at < excluded.last_seen_at - interval '30 minutes' then 1 else 0 end,
+        last_seen_at = greatest(d.last_seen_at, excluded.last_seen_at);
+end;
+$$;
+
+-- 함수는 만들면 누구나 실행할 수 있는 것이 기본값이라, 먼저 거두고 로그인한 사람에게만 준다
+revoke all on function public.record_visit() from public, anon;
+grant execute on function public.record_visit() to authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 8. 여기서 하지 않는 것 (대시보드에서 따로 설정)
 --   · 댓글 알림 메일: Database Webhook(comments INSERT) → Edge Function → Resend
 --   · 인증 코드 메일: Authentication → SMTP 설정(Resend), 이메일 OTP 6자리
 -- ---------------------------------------------------------------------

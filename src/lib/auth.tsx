@@ -4,6 +4,7 @@ import { AuthContext } from './auth-context'
 import { clearPendingOtp, isBuEmail, nicknameError } from './auth-helpers'
 import { isSupabaseReady, supabase } from './supabase'
 import { PROFILE_COLUMNS, type Profile } from './types'
+import { useRecordVisit } from './visits'
 
 interface ProfileResult {
   userId: string
@@ -19,6 +20,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [retryCount, setRetryCount] = useState(0)
   const currentUserId = useRef<string | undefined>(undefined)
   const userId = session?.user.id
+  useRecordVisit(userId)
 
   useEffect(() => {
     if (!isSupabaseReady) return
