@@ -5,6 +5,7 @@ import {
 import type { Person } from '../lib/deals'
 import { loadReportedCommentIds } from '../lib/reports'
 import type { Comment, Listing } from '../lib/types'
+import Avatar from './Avatar'
 import Button from './Button'
 import CommentReport from './CommentReport'
 
@@ -191,8 +192,13 @@ export default function SecretComments({ listing, userId, reportedUsers, onUserR
                   const fromSeller = comment.author_id === listing.seller_id
                   return (
                     <li key={comment.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
-                      <p className="text-xs text-gray-500">
-                        {mine ? '나' : `${nameOf(comment.author_id)}${fromSeller ? ' (판매자)' : ''}`} · {formatTime(comment.created_at)}
+                      <p className="flex max-w-full items-center gap-1.5 text-xs text-gray-500">
+                        {/* 댓글 쓴 사람의 프로필 사진 (없으면 닉네임 첫 글자 동그라미) */}
+                        <Avatar userId={comment.author_id} nickname={people.get(comment.author_id)?.nickname}
+                          avatarUrl={people.get(comment.author_id)?.avatar_url} avatarColor={people.get(comment.author_id)?.avatar_color} size="sm" />
+                        <span className="min-w-0 break-words">
+                          {mine ? '나' : `${nameOf(comment.author_id)}${fromSeller ? ' (판매자)' : ''}`} · {formatTime(comment.created_at)}
+                        </span>
                       </p>
                       <p className={`mt-1 max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${
                         mine ? 'bg-brand text-white' : 'bg-gray-100 text-gray-900'

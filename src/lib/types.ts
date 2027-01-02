@@ -3,7 +3,7 @@ import type { Category, ListingStatus, Place } from './constants'
 // DB 테이블 7개의 한 줄(행) 모양. supabase/schema.sql 과 똑같이 맞춘다.
 
 /** 화면이 읽을 수 있는 profiles 칸. 이메일(email) 칸은 DB 가 막아 두어서 '*' 로 요청하면 실패한다. */
-export const PROFILE_COLUMNS = 'id, nickname, rating_avg, rating_count, completed_count, created_at'
+export const PROFILE_COLUMNS = 'id, nickname, rating_avg, rating_count, completed_count, created_at, avatar_url, avatar_color'
 
 export interface Profile {
   id: string
@@ -12,6 +12,8 @@ export interface Profile {
   rating_count: number
   completed_count: number
   created_at: string
+  avatar_url: string | null // 프로필 사진 주소. 없으면 닉네임 첫 글자 동그라미
+  avatar_color: number | null // 동그라미 색 번호 1~8. 없으면 사용자 id 로 자동으로 정한다
 }
 
 export interface Listing {

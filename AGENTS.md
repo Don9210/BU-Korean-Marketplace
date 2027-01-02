@@ -26,7 +26,7 @@
 - **@bu.edu 이메일만** 가입 가능. 검사는 두 군데: 화면(안내 문구용) + DB(`before-user-created` Auth Hook 또는 trigger, 보안용). 화면 검사만으로 끝내지 마라.
 - 첫 로그인 후 **닉네임 입력 필수**. 비밀번호 화면은 없다. 닉네임은 겹칠 수 없고, 대소문자만 다른 이름(Kim / kim)도 겹치는 것으로 본다(DB 규칙).
 - 시연용 체험 계정 버튼은 없앴다(2026-12-28, 도메인을 연결해 인증 메일이 나가게 됨). 로그인은 이메일 코드 하나뿐이다. 다시 만들지 마라.
-- 닉네임은 나중에 바꿀 수 있다. 메뉴의 "프로필 수정"(`/profile/edit`)에서 바꾸며, 처음 정할 때와 같은 화면·같은 규칙(2~20자, 겹치지 않음)을 쓴다. 바꿀 수 있는 것은 닉네임뿐이다.
+- 닉네임은 나중에 바꿀 수 있다. 메뉴의 "프로필 수정"(`/profile/edit`)에서 바꾸며, 처음 정할 때와 같은 화면·같은 규칙(2~20자, 겹치지 않음)을 쓴다. 이 화면에서 바꿀 수 있는 것은 닉네임, 프로필 사진, 기본 이미지 색 세 가지다(기능 17번. 2027-01-02 변경).
 - 로그인 상태는 브라우저에 유지한다.
 - 로그인하지 않은 채로 글 주소(알림 메일의 링크 등)를 열면, 로그인(처음이면 닉네임 설정까지)을 마친 뒤 그 글로 돌아간다. 글 주소만 기억하고 그 탭 안에서만 기억한다. (2026-12-28 추가)
 
@@ -66,6 +66,15 @@
 
 16. **비공식 서비스 안내** — 모든 화면 맨 아래 만든이 밑에 "학생들이 만든 비공식 서비스입니다. / Not affiliated with or endorsed by Boston University."를 보여 준다. BU 이메일로 로그인해서 학교 공식 서비스로 오해할 수 있기 때문이다. 지우지 마라. (2026-12-31 추가)
 
+17. **프로필 사진 · 기본 이미지** (2027-01-01 팀 회의에서 결정, 2027-01-02 추가)
+    - 프로필 사진은 선택이다. 안 올려도 가입과 저장이 된다. 없으면 기본 이미지(닉네임 첫 글자 동그라미)를 보여 준다.
+    - 닉네임 설정/프로필 수정 화면에서 한 장만 올리기·바꾸기·지우기("기본 이미지로 바꾸기"). 사진 옆에 "얼굴이 아니어도 괜찮아요" 안내. "저장하기"를 눌러야 올라간다.
+    - 올리기 전에 브라우저에서 정사각형으로 잘라 256px JPEG(약 30KB)로 줄인다. 처음에는 가운데이고, 새로 고른 사진은 미리보기를 끌거나 막대를 움직여 보이는 부분을 옮길 수 있다(가로 사진은 좌우, 세로 사진은 위아래). 위치만 기억했다가 저장할 때 원본에서 한 번만 자른다. 이미 올라간 사진은 옮길 수 없다. 확대·회전·필터는 없다.
+    - 사진은 `profile-images` 저장소의 본인 폴더에 매번 새 이름으로 올린다(덮어쓰지 않는다. 바꾼 뒤 예전 사진이 계속 보이지 않게). 바꾸거나 지우면 예전 파일도 지운다. 저장소에서 200KB·JPEG 만 받는다.
+    - 기본 이미지 색은 정해진 8가지(`src/lib/avatar.ts`) 중에서 고른다. 고르지 않으면 사용자 id 로 자동으로 정한다(닉네임을 바꿔도 그대로). 8가지 모두 흰 글자가 잘 읽히는 색이어야 한다. 자유 색상 선택은 없다. 색의 순서를 바꾸거나 빼지 마라(이미 고른 사람의 색이 달라진다).
+    - 보이는 곳: 내 활동의 프로필, 상세 화면의 판매자, 댓글 쓴 사람. **목록에는 넣지 않는다**(전송량).
+    - 부적절한 사진은 계정 신고(10번, 사유 "부적절한 프로필")로 받고, 운영자가 Supabase 대시보드에서 지운다(방법은 `schema.sql` 1-1 아래).
+
 ## 만들지 않는 기능 — 제안도 하지 마라
 
 실시간 채팅, 푸시 알림, 학교 선택, 결제·에스크로, 배송, 지도, 학생증 스캔, 관리자 승인, 독촉 알림, PC 전용 레이아웃.
@@ -82,7 +91,8 @@
 
 ```
 profiles  (id uuid PK → auth.users, email, nickname unique, rating_avg numeric null,
-           rating_count int default 0, completed_count int default 0, created_at)
+           rating_count int default 0, completed_count int default 0,
+           avatar_url text null(프로필 사진 주소), avatar_color smallint null(기본 이미지 색 번호 1~8), created_at)
 listings  (id uuid PK, seller_id → profiles, title, price int, negotiable bool default false, category, place, description,
            image_urls text[], status default 'available', buyer_id → profiles null,
            seller_completed_at null, buyer_confirmed_at null, reported bool default false, hidden bool default false, published_at default now(), available_from date null, created_at)
@@ -107,7 +117,8 @@ RLS(접근 규칙)는 반드시 DB에 넣는다:
 - `feedback` 삽입은 본인 `user_id` 로만. 읽기·수정·삭제 없음(운영자는 대시보드에서 본다).
 - `daily_visits` 는 화면에서 읽기·쓰기 모두 막는다. `record_visit()` 함수(로그인한 사람만 실행, 사용자는 `auth.uid()` 로만 정함)로만 기록한다.
 - `favorites` 읽기·삽입·삭제는 본인 `user_id` 것만. 내 글에는 삽입할 수 없다.
-- `profiles` 수정은 본인만. `completed_count`, `rating_avg`, `rating_count`는 trigger가 갱신한다. 화면 코드에서 직접 올리지 마라.
+- `profiles` 수정은 본인만, 닉네임·`avatar_url`·`avatar_color` 만. `completed_count`, `rating_avg`, `rating_count`는 trigger가 갱신한다. 화면 코드에서 직접 올리지 마라.
+- `profiles.avatar_url` 에는 이 앱의 프로필 사진 저장소(`profile-images`)에서 본인 폴더에 올린 사진 주소만 들어간다(DB trigger 가 검사. `listings.image_urls` 와 같은 방식). `avatar_color` 는 1~8 만(DB 검사). 저장소는 본인 폴더에만 올리고 지울 수 있다. (2027-01-02 추가)
 - `auth.users` 생성 시 이메일이 `@bu.edu`로 끝나지 않으면 거부.
 - `listings.image_urls` 에는 이 앱의 사진 저장소(`listing-images`)에서 판매자 본인 폴더에 올린 사진 주소만 들어간다(DB trigger 가 검사. 다른 서버 주소는 거부). (2026-12-28 추가)
 - 글·댓글·신고의 작성 시각(`created_at`)은 DB 가 지금 시각으로 정한다. 화면이 보낸 값은 무시한다. 평점이 지워지면(글·계정 삭제) 평균·개수도 trigger 가 다시 계산한다. (2026-12-28 추가)
@@ -129,7 +140,7 @@ RLS(접근 규칙)는 반드시 DB에 넣는다:
 
 ## 화면 7개 (이것만)
 
-1 로그인(이메일) · 2 코드 입력 · 3 프로필 설정(닉네임. 프로필 수정도 이 화면을 같이 쓴다) · 4 목록(홈) · 5 글 등록/수정 · 6 상세(+비밀댓글) · 7 내 활동(내 글, 내가 댓글 단 글, 확인 대기 거래, 평가할 거래, 관심 목록, 의견 보내기)
+1 로그인(이메일) · 2 코드 입력 · 3 프로필 설정(닉네임·프로필 사진·기본 이미지 색. 프로필 수정도 이 화면을 같이 쓴다) · 4 목록(홈) · 5 글 등록/수정 · 6 상세(+비밀댓글) · 7 내 활동(내 글, 내가 댓글 단 글, 확인 대기 거래, 평가할 거래, 관심 목록, 의견 보내기)
 
 ## 작업 방식
 

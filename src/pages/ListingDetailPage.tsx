@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import Avatar from '../components/Avatar'
 import Button from '../components/Button'
 import DealSection from '../components/DealSection'
 import FavoriteButton from '../components/FavoriteButton'
@@ -17,7 +18,7 @@ import type { Listing, Profile } from '../lib/types'
 // 화면 6 · 상세(+비밀댓글) — 기능 4
 // 거래 상태 버튼은 기능 5 의 DealSection, 평점 한 줄은 기능 6 의 RatingSummary 를 가져다 쓴다.
 
-type Seller = Pick<Profile, 'id' | 'nickname' | 'rating_avg' | 'rating_count' | 'completed_count'>
+type Seller = Pick<Profile, 'id' | 'nickname' | 'rating_avg' | 'rating_count' | 'completed_count' | 'avatar_url' | 'avatar_color'>
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -35,7 +36,7 @@ async function loadDetail(id: string): Promise<{ listing: Listing; seller: Selle
   if (!data) return null
   const listing = data as Listing
   const { data: sellerRow, error: sellerError } = await supabase.from('profiles')
-    .select('id, nickname, rating_avg, rating_count, completed_count')
+    .select('id, nickname, rating_avg, rating_count, completed_count, avatar_url, avatar_color')
     .eq('id', listing.seller_id).maybeSingle()
   if (sellerError) throw sellerError
   return { listing, seller: sellerRow as Seller | null }
@@ -348,16 +349,21 @@ function SellerCard({ seller, isMe, children }: { seller: Seller | null; isMe: b
   return (
     <section aria-label="판매자 정보" className="border-t border-gray-200 p-4">
       <p className="text-xs font-semibold text-gray-500">판매자</p>
-      <div className="mt-1 flex items-center gap-2">
-        <p className="text-base font-bold text-gray-900">
-          {seller?.nickname || '알 수 없음'}{isMe && ' (나)'}
-        </p>
-        {/* 가입은 bu.edu 인증을 거친 사람만 할 수 있어서 모든 판매자가 인증된 학생이다. */}
-        <span className="rounded bg-blue-50 px-1.5 py-0.5 text-xs font-semibold text-blue-700">✔ BU 인증</span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <RatingSummary ratingAvg={seller?.rating_avg ?? null} ratingCount={seller?.rating_count ?? 0} />
-        <span className="text-sm text-gray-800">거래 완료 {seller?.completed_count ?? 0}회</span>
+      <div className="mt-1 flex items-center gap-3">
+        {seller && <Avatar userId={seller.id} nickname={seller.nickname} avatarUrl={seller.avatar_url} avatarColor={seller.avatar_color} size="md" />}
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="break-words text-base font-bold text-gray-900">
+              {seller?.nickname || '알 수 없음'}{isMe && ' (나)'}
+            </p>
+            {/* 가입은 bu.edu 인증을 거친 사람만 할 수 있어서 모든 판매자가 인증된 학생이다. */}
+            <span className="rounded bg-blue-50 px-1.5 py-0.5 text-xs font-semibold text-blue-700">✔ BU 인증</span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <RatingSummary ratingAvg={seller?.rating_avg ?? null} ratingCount={seller?.rating_count ?? 0} />
+            <span className="text-sm text-gray-800">거래 완료 {seller?.completed_count ?? 0}회</span>
+          </div>
+        </div>
       </div>
       {/* 계정 신고: 내 글에는 보이지 않는다 */}
       {!isMe && <div className="mt-1 -ml-1">{children}</div>}

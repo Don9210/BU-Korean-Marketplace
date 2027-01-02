@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '../lib/auth-context'
 import { supabase } from '../lib/supabase'
 import { PROFILE_COLUMNS, type Profile } from '../lib/types'
+import Avatar from './Avatar'
 import RatingSummary from './RatingSummary'
 
 interface Props {
@@ -9,7 +10,7 @@ interface Props {
   refreshKey?: number
 }
 
-/** 기능 5·6 · 내 활동 맨 위의 내 프로필: 닉네임 · 평균 평점 · 거래 완료 횟수. */
+/** 기능 5·6 · 내 활동 맨 위의 내 프로필: 프로필 사진 · 닉네임 · 평균 평점 · 거래 완료 횟수. */
 export default function MyProfileCard({ refreshKey = 0 }: Props) {
   const { session, profile: loginProfile } = useAuth()
   const userId = session?.user.id
@@ -32,10 +33,8 @@ export default function MyProfileCard({ refreshKey = 0 }: Props) {
   const nickname = profile.nickname || '닉네임 없음'
   return (
     <section className="flex items-center gap-4 p-4 md:px-6">
-      {/* 프로필 사진 대신 닉네임 첫 글자 */}
-      <div aria-hidden="true" className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-red-50 font-display text-2xl text-brand">
-        {Array.from(nickname)[0]}
-      </div>
+      {/* 프로필 사진. 없으면 닉네임 첫 글자 동그라미 */}
+      <Avatar userId={profile.id} nickname={profile.nickname} avatarUrl={profile.avatar_url} avatarColor={profile.avatar_color} size="lg" />
       <div className="min-w-0">
         <h1 className="truncate text-2xl text-gray-900">{nickname}</h1>
         <p className="truncate text-xs text-gray-500">{session?.user.email}</p>
