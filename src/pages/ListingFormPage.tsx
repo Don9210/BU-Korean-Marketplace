@@ -154,7 +154,8 @@ function ListingEditor({ id, userId }: { id?: string; userId: string }) {
       <h1 className="text-xl font-bold">{id ? '글 수정' : '물건 등록'}</h1>
       {/* 금지 품목·안전 안내 */}
       <div className="mt-4 rounded-lg bg-gray-50 px-3 py-3 text-xs leading-relaxed text-gray-700">
-        <p><span className="font-semibold text-gray-900">올릴 수 없는 물건</span> · 술, 약(처방약 포함), 가품</p>
+        <p><span className="font-semibold text-gray-900">올릴 수 없어요</span>: 술·담배(전자담배)·약, 가품, 무기, 가짜 신분증</p>
+        <p>환전, 서블렛(아직 지원하지 않아요), PDF 교재, 과제·시험 답안, 계정·학생증·식권</p>
         <p className="mt-1"><span className="font-semibold text-gray-900">안전 거래</span> · 직접 만나 물건을 확인한 뒤 결제하세요. 먼저 돈을 보내 달라는 요청은 조심하세요.</p>
       </div>
       <form onSubmit={handleSave} className="mt-6 space-y-5" noValidate>
