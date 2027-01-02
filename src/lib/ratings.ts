@@ -44,7 +44,7 @@ export async function loadDealsToRate(userId: string): Promise<DealToRate[]> {
     const partnerId = partnerIdOf(listing)
     return {
       listing,
-      partner: people.get(partnerId) ?? { id: partnerId, nickname: null },
+      partner: people.get(partnerId) ?? { id: partnerId, nickname: null, avatar_url: null, avatar_color: null },
       partnerRole: listing.seller_id === userId ? '구매자' : '판매자',
     }
   })
@@ -82,7 +82,7 @@ export async function loadDealToRate(listing: Listing, userId: string): Promise<
   const people = await loadPeople([partnerId])
   return {
     listing,
-    partner: people.get(partnerId) ?? { id: partnerId, nickname: null },
+    partner: people.get(partnerId) ?? { id: partnerId, nickname: null, avatar_url: null, avatar_color: null },
     partnerRole: isSeller ? '구매자' : '판매자',
   }
 }

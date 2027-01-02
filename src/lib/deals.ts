@@ -5,10 +5,12 @@ import type { Listing } from './types'
 // 누가 무엇을 바꿀 수 있는지는 DB(supabase/schema.sql 의 guard_listing)가 최종 검사한다.
 // 여기서는 요청을 보내고, 거절되면 쉬운 말로 바꿔 알려 준다.
 
-/** 닉네임만 필요한 곳에서 쓰는 작은 사용자 정보 */
+/** 닉네임과 프로필 사진만 필요한 곳에서 쓰는 작은 사용자 정보 */
 export interface Person {
   id: string
   nickname: string | null
+  avatar_url: string | null
+  avatar_color: number | null
 }
 
 /** DB 가 일부러 거절하며 보낸 한글 안내(raise exception)면 그대로, 아니면 기본 문구를 쓴다. */
@@ -16,12 +18,12 @@ function friendlyError(error: { code?: string; message: string }, fallback: stri
   return new Error(error.code === 'P0001' ? error.message : fallback)
 }
 
-/** 사용자 id 여러 개의 닉네임을 한 번에 가져온다. */
+/** 사용자 id 여러 개의 닉네임·프로필 사진을 한 번에 가져온다. */
 export async function loadPeople(ids: string[]): Promise<Map<string, Person>> {
   const unique = [...new Set(ids)]
   const people = new Map<string, Person>()
   if (unique.length === 0) return people
-  const { data, error } = await supabase.from('profiles').select('id, nickname').in('id', unique)
+  const { data, error } = await supabase.from('profiles').select('id, nickname, avatar_url, avatar_color').in('id', unique)
   if (error) throw error
   for (const person of data as Person[]) people.set(person.id, person)
   return people

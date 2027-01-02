@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AuthContext } from './auth-context'
+import { AuthContext, type ProfileChanges } from './auth-context'
 import { clearPendingOtp, isBuEmail, nicknameError } from './auth-helpers'
 import { isSupabaseReady, supabase } from './supabase'
 import { PROFILE_COLUMNS, type Profile } from './types'
@@ -79,13 +79,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const matchingProfile = profileResult?.userId === userId ? profileResult : null
   const invalidAccount = session && (!isBuEmail(session.user.email || '') || !session.user.email_confirmed_at)
 
-  async function saveNickname(value: string) {
+  async function saveProfile(changes: ProfileChanges) {
     if (!userId || invalidAccount) throw new Error('로그인이 필요해요.')
-    const nickname = value.trim()
+    const nickname = changes.nickname.trim()
     const validationError = nicknameError(nickname)
     if (validationError) throw new Error(validationError)
     const { data, error } = await supabase.from('profiles')
-      .update({ nickname }).eq('id', userId).select(PROFILE_COLUMNS).single()
+      .update({ nickname, avatar_url: changes.avatarUrl, avatar_color: changes.avatarColor }).eq('id', userId).select(PROFILE_COLUMNS).single()
     if (error) throw error
     if (currentUserId.current === userId) {
       setProfileResult({ userId, data: data as Profile, error: null })
@@ -115,7 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profile: matchingProfile?.data ?? null,
       loading: !ready || Boolean(session && !matchingProfile && !invalidAccount),
       error: invalidAccount ? '인증된 bu.edu 계정으로 로그인해 주세요.' : sessionError || matchingProfile?.error || null,
-      retry, saveNickname, signOut,
+      retry, saveProfile, signOut,
     }}>
       {children}
     </AuthContext.Provider>

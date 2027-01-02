@@ -31,9 +31,25 @@ create table if not exists public.profiles (
   rating_avg      numeric(3, 2),               -- 평점이 없으면 null → "아직 평가 없음"
   rating_count    int not null default 0,
   completed_count int not null default 0,
+  avatar_url      text,                        -- 프로필 사진 주소(선택). 비어 있으면 닉네임 첫 글자 동그라미를 보여 준다
+  avatar_color    smallint,                    -- 동그라미 색 번호 1~8(선택). 비어 있으면 화면이 사용자 id 로 자동으로 정한다
   created_at      timestamptz not null default now(),
   constraint profiles_nickname_length check (char_length(btrim(nickname)) between 2 and 20)
 );
+
+-- 프로필 사진·동그라미 색 (2027-01-02). 이미 만들어진 DB 에 칸을 추가한다
+--   · 사진은 "profile-images" 저장소의 "<내 사용자 id>/파일이름" 에 한 장만 둔다 (6번). 주소는 trigger(4-7)가 검사한다
+--   · 색은 정해진 8가지의 번호만 들어간다. 실제 색은 화면 코드(src/lib/avatar.ts)에 있다
+--   운영자가 부적절한 프로필 사진을 지우는 방법 (Supabase 대시보드):
+--     1) Table Editor → profiles → 그 사람 줄의 avatar_url 값을 복사해 둔 뒤 NULL 로 바꾸고 저장
+--        (바로 닉네임 첫 글자 동그라미로 바뀐다. 본인이 다시 올릴 수는 있다)
+--     2) Storage → profile-images → 그 사람 id 이름의 폴더 → 안의 파일을 지운다
+--        (1번만 하면 주소를 아는 사람에게는 사진이 계속 열린다. 파일까지 지워야 한다)
+--     계정 신고(1-6)에서 사유가 '부적절한 프로필(사진·닉네임)'이면 reported_user_id 가 그 사람의 id 다
+alter table public.profiles add column if not exists avatar_url text;
+alter table public.profiles add column if not exists avatar_color smallint;
+alter table public.profiles drop constraint if exists profiles_avatar_color;
+alter table public.profiles add constraint profiles_avatar_color check (avatar_color is null or avatar_color between 1 and 8);
 
 -- 닉네임은 대소문자만 다른 것도 같은 이름으로 본다. (Kim 이 있으면 kim, KIM 은 만들 수 없다)
 -- 저장되는 모양은 쓴 그대로다. 이미 만들어진 DB 에도 이 한 줄로 추가된다. (2026-11-24)
@@ -711,6 +727,35 @@ create trigger hide_reported_listing
   after insert on public.reports
   for each row execute function private.hide_reported_listing();
 
+-- 4-7. profiles: 프로필 사진 주소는 이 앱의 사진 저장소(profile-images)에서, 본인 폴더에 올린 것만 쓸 수 있다 (2027-01-02)
+--   listings 의 사진 주소 검사(4-0)와 같은 방식이다. 대시보드에서 넣는 경우는 통과한다
+create or replace function private.guard_profile_avatar()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  iss  text := coalesce(auth.jwt() ->> 'iss', '');
+  host text := '[a-z0-9]+[.]supabase[.]co';
+begin
+  if auth.uid() is null or new.avatar_url is null then
+    return new;
+  end if;
+  if iss ~ '^https://[a-z0-9]+[.]supabase[.]co/auth/v1$' then
+    host := replace(substring(iss from '^https://(.*)/auth/v1$'), '.', '[.]');
+  end if;
+  if new.avatar_url !~ ('^https://' || host || '/storage/v1/object/public/profile-images/' || new.id::text || '/[A-Za-z0-9._-]+$') then
+    raise exception '프로필 사진은 이 앱에서 올린 것만 쓸 수 있습니다.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists guard_profile_avatar on public.profiles;
+create trigger guard_profile_avatar
+  before insert or update of avatar_url on public.profiles
+  for each row execute function private.guard_profile_avatar();
+
 -- 4-6. feedback: 한 사람이 하루(24시간)에 10개까지만 보낼 수 있다 (도배 방지)
 create or replace function private.limit_feedback()
 returns trigger
@@ -753,9 +798,9 @@ revoke all on public.profiles, public.listings, public.comments, public.ratings,
 -- profiles 는 이메일(email) 칸만 빼고 읽게 한다. 이메일은 다른 가입자에게 보이면 안 된다.
 -- 내 이메일은 화면이 로그인 정보에서 가져오고, 알림 메일을 보내는 서버 함수는 관리자 역할로 읽는다.
 -- 주의: 이 때문에 화면에서 profiles 를 select('*') 로 요청하면 실패한다. 칸 이름을 적어서 요청할 것.
-grant select (id, nickname, rating_avg, rating_count, completed_count, created_at)
+grant select (id, nickname, rating_avg, rating_count, completed_count, created_at, avatar_url, avatar_color)
   on public.profiles to authenticated;
-grant update (nickname)      on public.profiles to authenticated;
+grant update (nickname, avatar_url, avatar_color) on public.profiles to authenticated;
 
 grant select, insert, delete on public.listings to authenticated;
 grant update (title, price, price_krw, negotiable, category, place, place_detail, description, image_urls, status, buyer_id, buyer_confirmed_at, hidden, published_at, available_from)
@@ -776,7 +821,7 @@ grant insert                 on public.feedback  to authenticated;  -- 읽기 �
 grant all on public.profiles, public.listings, public.comments, public.ratings, public.favorites, public.reports, public.feedback to service_role;
 
 -- 5-1. profiles
---   읽기: 로그인 사용자 누구나 (이메일 칸 제외, 위 grant 참고) / 수정: 본인의 닉네임만
+--   읽기: 로그인 사용자 누구나 (이메일 칸 제외, 위 grant 참고) / 수정: 본인의 닉네임·프로필 사진·동그라미 색만
 --   completed_count, rating_avg, rating_count 는 trigger 만 바꾼다
 drop policy if exists "profiles: 로그인 사용자 읽기" on public.profiles;
 create policy "profiles: 로그인 사용자 읽기" on public.profiles
@@ -985,6 +1030,39 @@ create policy "listing-images: 내 사진 읽기" on storage.objects
   for select to authenticated
   using (
     bucket_id = 'listing-images'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+-- 프로필 사진 저장소 (2027-01-02)
+--    "profile-images" 버킷의 "<내 사용자 id>/파일이름" 경로에 올린다. 화면이 256px JPEG(약 30KB)로 줄여서 올린다.
+--    저장소에서도 크기(200KB)와 형식(JPEG)을 제한한다. 공개 버킷이라 주소를 아는 사람은 로그인 없이도 볼 수 있다.
+--    덮어쓰기 규칙은 없다. 사진을 바꾸면 새 이름으로 올리고 예전 파일을 지운다(예전 사진이 계속 보이지 않게).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('profile-images', 'profile-images', true, 200 * 1024, array['image/jpeg'])
+on conflict (id) do update set public = true, file_size_limit = 200 * 1024, allowed_mime_types = array['image/jpeg'];
+
+drop policy if exists "profile-images: 내 폴더에 올리기" on storage.objects;
+create policy "profile-images: 내 폴더에 올리기" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'profile-images'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "profile-images: 내 사진 지우기" on storage.objects;
+create policy "profile-images: 내 사진 지우기" on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'profile-images'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+-- 지우기 전에 파일을 먼저 찾아보기 때문에 내 폴더를 읽는 규칙도 필요하다 (listing-images 와 같다)
+drop policy if exists "profile-images: 내 사진 읽기" on storage.objects;
+create policy "profile-images: 내 사진 읽기" on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'profile-images'
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 
