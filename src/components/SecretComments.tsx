@@ -6,12 +6,15 @@ import type { Person } from '../lib/deals'
 import { loadReportedCommentIds } from '../lib/reports'
 import type { Comment, Listing } from '../lib/types'
 import Button from './Button'
-import ReportForm from './ReportForm'
+import CommentReport from './CommentReport'
 
 interface Props {
   listing: Listing
   /** 지금 로그인한 사람 */
   userId: string
+  /** 내가 이미 신고한 계정들. null 이면 댓글 "신고"에서 사용자를 고를 수 없다 */
+  reportedUsers: Set<string> | null
+  onUserReported: (targetId: string) => void
 }
 
 /** 새 댓글을 자동으로 확인하는 간격. 실시간 채팅이 아니라, 열어 둔 화면을 가끔 새로 고치는 정도다. */
@@ -31,7 +34,7 @@ function formatTime(iso: string) {
  * 볼 수 있는 댓글은 DB 접근 규칙(RLS)이 걸러서 보내 준다.
  * 화면을 열어 둔 동안 10초마다 새 댓글을 자동으로 확인한다. ("새 댓글 확인"을 누르면 바로 확인)
  */
-export default function SecretComments({ listing, userId }: Props) {
+export default function SecretComments({ listing, userId, reportedUsers, onUserReported }: Props) {
   const isSeller = userId === listing.seller_id
   const [threads, setThreads] = useState<CommentThread[] | null>(null)
   const [people, setPeople] = useState<Map<string, Person>>(new Map())
@@ -196,25 +199,22 @@ export default function SecretComments({ listing, userId }: Props) {
                       }`}>
                         {comment.body}
                       </p>
-                      {/* 남이 쓴 댓글만 신고할 수 있다 */}
+                      {/* 남이 쓴 댓글만 신고할 수 있다. "신고" 하나를 누른 뒤 댓글과 사용자 중에서 고른다 */}
                       {!mine && reportedIds && (
-                        reportedIds.has(comment.id) ? (
-                          <p className="mt-1 text-xs text-gray-500">신고한 댓글이에요. 운영자가 확인할게요.</p>
-                        ) : reportingId === comment.id ? (
-                          <div className="mt-2 w-full rounded-lg border border-gray-200 p-3">
-                            <ReportForm
-                              listingId={listing.id}
-                              userId={userId}
-                              commentId={comment.id}
-                              onDone={() => { setReportedIds((current) => new Set(current ?? []).add(comment.id)); setReportingId(null) }}
-                              onCancel={() => setReportingId(null)}
-                            />
-                          </div>
-                        ) : (
-                          <button type="button" onClick={() => setReportingId(comment.id)} className="min-h-8 px-1 text-xs text-gray-500 underline">
-                            신고
-                          </button>
-                        )
+                        <CommentReport
+                          listingId={listing.id}
+                          commentId={comment.id}
+                          authorId={comment.author_id}
+                          authorName={nameOf(comment.author_id)}
+                          userId={userId}
+                          commentReported={reportedIds.has(comment.id)}
+                          reportedUsers={reportedUsers}
+                          open={reportingId === comment.id}
+                          onOpen={() => setReportingId(comment.id)}
+                          onClose={() => setReportingId(null)}
+                          onCommentReported={() => setReportedIds((current) => new Set(current ?? []).add(comment.id))}
+                          onUserReported={onUserReported}
+                        />
                       )}
                     </li>
                   )
