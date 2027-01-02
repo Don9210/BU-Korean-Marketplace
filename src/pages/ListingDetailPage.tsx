@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type UIEvent } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import Button from '../components/Button'
 import DealSection from '../components/DealSection'
@@ -6,9 +6,11 @@ import FavoriteButton from '../components/FavoriteButton'
 import RatingSummary from '../components/RatingSummary'
 import ReportButton from '../components/ReportButton'
 import SecretComments from '../components/SecretComments'
+import UserReportButton from '../components/UserReportButton'
 import { useAuth } from '../lib/auth-context'
 import { STATUS_LABELS, formatKrw, formatPrice, placeLabel, type ListingStatus } from '../lib/constants'
 import { BUMP_INTERVAL_DAYS, availableFromLabel, bumpListing, formatDateTime, nextBumpTime, setListingHidden } from '../lib/listings'
+import { loadReportedUserIds } from '../lib/reports'
 import { supabase } from '../lib/supabase'
 import type { Listing, Profile } from '../lib/types'
 
@@ -55,6 +57,17 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
   const [seller, setSeller] = useState<Seller | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading')
   const [retry, setRetry] = useState(0)
+  // 내가 이미 신고한 계정들. 판매자 정보와 댓글의 "이 사용자 신고"가 함께 쓴다. null = 불러오지 못함 → 버튼을 숨긴다
+  const [reportedUsers, setReportedUsers] = useState<Set<string> | null>(null)
+  const markUserReported = (targetId: string) => setReportedUsers((current) => new Set(current ?? []).add(targetId))
+
+  useEffect(() => {
+    let active = true
+    void loadReportedUserIds(userId).then((ids) => {
+      if (active) setReportedUsers(ids)
+    }).catch(() => { /* 신고 버튼만 숨긴다. 글 보기에는 지장이 없다. */ })
+    return () => { active = false }
+  }, [userId])
 
   useEffect(() => {
     let active = true
@@ -175,12 +188,14 @@ function ListingDetail({ id, userId }: { id: string; userId: string }) {
             {isSeller && <HideToggle listing={listing} userId={userId} onChanged={setListing} />}
           </section>
 
-          <SellerCard seller={seller} isMe={isSeller} />
+          <SellerCard seller={seller} isMe={isSeller}>
+            <UserReportButton targetId={listing.seller_id} userId={userId} reportedUsers={reportedUsers} onReported={markUserReported} />
+          </SellerCard>
 
           {/* 기능 5: 판매자에게는 상태 버튼, 선택된 구매자에게는 거래 확인 버튼. 그 밖의 사람에게는 안 보인다. */}
           <DealSection listing={listing} onChanged={setListing} />
 
-          <SecretComments listing={listing} userId={userId} />
+          <SecretComments listing={listing} userId={userId} reportedUsers={reportedUsers} onUserReported={markUserReported} />
 
           {/* 신고: 내 글에는 보이지 않는다 */}
           {!isSeller && <ReportButton listingId={listing.id} userId={userId} />}
@@ -329,7 +344,7 @@ function PhotoSlider({ urls, title, grayscale }: { urls: string[]; title: string
 }
 
 /** 판매자 정보: 닉네임 · BU 인증 뱃지 · 평점 · 거래 완료 횟수 */
-function SellerCard({ seller, isMe }: { seller: Seller | null; isMe: boolean }) {
+function SellerCard({ seller, isMe, children }: { seller: Seller | null; isMe: boolean; children?: ReactNode }) {
   return (
     <section aria-label="판매자 정보" className="border-t border-gray-200 p-4">
       <p className="text-xs font-semibold text-gray-500">판매자</p>
@@ -344,6 +359,8 @@ function SellerCard({ seller, isMe }: { seller: Seller | null; isMe: boolean }) 
         <RatingSummary ratingAvg={seller?.rating_avg ?? null} ratingCount={seller?.rating_count ?? 0} />
         <span className="text-sm text-gray-800">거래 완료 {seller?.completed_count ?? 0}회</span>
       </div>
+      {/* 계정 신고: 내 글에는 보이지 않는다 */}
+      {!isMe && <div className="mt-1 -ml-1">{children}</div>}
     </section>
   )
 }
